@@ -8,9 +8,11 @@
 
   <!-- 하위 호환성과 안정성이 검증된 오픈소스 라이브러리 (비용 0원) -->
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js" crossorigin="anonymous" defer></script>
 
   <script src="js/config.js" defer></script>
+  <script src="js/assets.js" defer></script>
   <script src="js/audio.js" defer></script>
   <script src="js/motion.js" defer></script>
   <script src="js/game.js" defer></script>
@@ -147,9 +149,19 @@
         <div><strong>비상/후진:</strong> 주행 중 방향키(←/→/↑/↓) 및 <code>R</code> 키(후진) 즉시 사용 가능</div>
       </div>
 
+      <div id="asset-loading-box" class="asset-loading-box">
+        <div class="asset-loading-header">
+          <span id="asset-loading-text">3D 디자인 에셋 불러오는 중...</span>
+          <span id="asset-loading-pct">0%</span>
+        </div>
+        <div class="asset-progress-track">
+          <div id="asset-progress-fill" class="asset-progress-fill"></div>
+        </div>
+      </div>
+
       <div id="camera-error-box" class="error-box hidden"></div>
 
-      <button id="btn-start" class="primary-btn">드라이브 시작</button>
+      <button id="btn-start" class="primary-btn" disabled>3D 에셋 로딩 중...</button>
     </div>
   </div>
 

@@ -39,6 +39,10 @@
       startOverlay: document.getElementById('start-overlay'),
       pauseOverlay: document.getElementById('pause-overlay'),
       gameoverOverlay: document.getElementById('gameover-overlay'),
+      assetLoadingBox: document.getElementById('asset-loading-box'),
+      assetLoadingText: document.getElementById('asset-loading-text'),
+      assetLoadingPct: document.getElementById('asset-loading-pct'),
+      assetProgressFill: document.getElementById('asset-progress-fill'),
       cameraErrorBox: document.getElementById('camera-error-box'),
 
       courseModeSelect: document.getElementById('select-course-mode'),
@@ -192,12 +196,27 @@
       }
     }
 
-    // 초기 배경 3D 씬 로드 (기본: 도심 사거리)
-    initCourseEngine(dom.courseModeSelect.value);
+    // 외부 3D 모델 및 텍스처 로딩 후 배경 3D 씬 초기화
+    const assetPromise = global.AssetManager
+      ? global.AssetManager.loadAll((loaded, total) => {
+          const pct = Math.round((loaded / Math.max(1, total)) * 100);
+          dom.assetLoadingText.textContent = `3D 디자인 에셋 불러오는 중... (${loaded}/${total})`;
+          dom.assetLoadingPct.textContent = `${pct}%`;
+          dom.assetProgressFill.style.width = `${pct}%`;
+        })
+      : Promise.resolve();
+
+    assetPromise.then(() => {
+      dom.assetLoadingBox.classList.add('hidden');
+      dom.btnStart.disabled = false;
+      dom.btnStart.textContent = '드라이브 시작';
+      initCourseEngine(dom.courseModeSelect.value);
+    });
 
     // 코스 변경 시 배경 미리보기 즉시 전환
     dom.courseModeSelect.addEventListener('change', () => {
       showCameraError('');
+      if (global.AssetManager && !global.AssetManager.isLoaded) return;
       initCourseEngine(dom.courseModeSelect.value);
     });
 

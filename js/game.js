@@ -66,14 +66,17 @@
       this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
       this.renderer.setSize(width, height);
       this.renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 2));
+      this.renderer.outputEncoding = THREE.sRGBEncoding;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMappingExposure = 1.1;
       this.container.innerHTML = '';
       this.container.appendChild(this.renderer.domElement);
 
       // 조명 설정
-      const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.9);
+      const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 1.05);
       this.scene.add(hemiLight);
 
-      const dirLight = new THREE.DirectionalLight(0xfff7ed, 1.0);
+      const dirLight = new THREE.DirectionalLight(0xfff7ed, 1.15);
       dirLight.position.set(18, 30, 16);
       this.scene.add(dirLight);
 
@@ -104,9 +107,13 @@
       ground.position.set(0, -0.05, -90);
       this.scene.add(ground);
 
-      // 아스팔트 도로
+      // 아스팔트 도로 (외부 텍스처 스크롤 지원)
+      const assets = global.AssetManager;
+      this.roadTexture = assets ? assets.getTiledTexture('asphalt', 2, 42) : null;
       const roadGeo = new THREE.PlaneGeometry(this.cfg.ROAD_WIDTH, 320);
-      const roadMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+      const roadMat = this.roadTexture
+        ? new THREE.MeshStandardMaterial({ map: this.roadTexture, roughness: 0.92, metalness: 0.05 })
+        : new THREE.MeshLambertMaterial({ color: 0x1e293b });
       const road = new THREE.Mesh(roadGeo, roadMat);
       road.rotation.x = -Math.PI / 2;
       road.position.set(0, 0, -90);
@@ -158,91 +165,116 @@
       const foliageGeo = new THREE.ConeGeometry(1.7, 4.4, 7);
       const foliageMat = new THREE.MeshLambertMaterial({ color: 0x14532d });
 
-      for (let z = 15; z >= -205; z -= 18) {
+      const treeKeys = ['tree_01', 'tree_02'];
+      for (let z = 15, idx = 0; z >= -205; z -= 22, idx += 1) {
         [-1, 1].forEach((side) => {
-          const lampGroup = new THREE.Group();
-          const pole = new THREE.Mesh(poleGeo, poleMat);
-          pole.position.y = 3.1;
-          lampGroup.add(pole);
+          const customLamp = assets ? assets.cloneModel('street_lamp') : null;
+          if (customLamp) {
+            customLamp.position.set(side * (this.cfg.ROAD_WIDTH / 2 + 1.5), 0, z);
+            customLamp.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
+            this.scene.add(customLamp);
+            this.sceneryItems.push(customLamp);
+          } else {
+            const lampGroup = new THREE.Group();
+            const pole = new THREE.Mesh(poleGeo, poleMat);
+            pole.position.y = 3.1;
+            lampGroup.add(pole);
 
-          const lamp = new THREE.Mesh(lampGeo, lampMat);
-          lamp.position.set(-side * 0.5, 6.1, 0);
-          lampGroup.add(lamp);
+            const lamp = new THREE.Mesh(lampGeo, lampMat);
+            lamp.position.set(-side * 0.5, 6.1, 0);
+            lampGroup.add(lamp);
 
-          lampGroup.position.set(side * (this.cfg.ROAD_WIDTH / 2 + 1.4), 0, z);
-          this.scene.add(lampGroup);
-          this.sceneryItems.push(lampGroup);
+            lampGroup.position.set(side * (this.cfg.ROAD_WIDTH / 2 + 1.4), 0, z);
+            this.scene.add(lampGroup);
+            this.sceneryItems.push(lampGroup);
+          }
 
-          const treeGroup = new THREE.Group();
-          const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-          trunk.position.y = 1.1;
-          treeGroup.add(trunk);
+          const customTree = assets ? assets.cloneModel(treeKeys[idx % treeKeys.length]) : null;
+          if (customTree) {
+            customTree.position.set(
+              side * (this.cfg.ROAD_WIDTH / 2 + 5.8 + Math.random() * 6),
+              0,
+              z - Math.random() * 8
+            );
+            this.scene.add(customTree);
+            this.sceneryItems.push(customTree);
+          } else {
+            const treeGroup = new THREE.Group();
+            const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+            trunk.position.y = 1.1;
+            treeGroup.add(trunk);
 
-          const foliage = new THREE.Mesh(foliageGeo, foliageMat);
-          foliage.position.y = 4.0;
-          treeGroup.add(foliage);
+            const foliage = new THREE.Mesh(foliageGeo, foliageMat);
+            foliage.position.y = 4.0;
+            treeGroup.add(foliage);
 
-          treeGroup.position.set(
-            side * (this.cfg.ROAD_WIDTH / 2 + 5.5 + Math.random() * 7),
-            0,
-            z - Math.random() * 8
-          );
-          this.scene.add(treeGroup);
-          this.sceneryItems.push(treeGroup);
+            treeGroup.position.set(
+              side * (this.cfg.ROAD_WIDTH / 2 + 5.5 + Math.random() * 7),
+              0,
+              z - Math.random() * 8
+            );
+            this.scene.add(treeGroup);
+            this.sceneryItems.push(treeGroup);
+          }
         });
       }
     }
 
     _buildPlayerCar() {
       const THREE = global.THREE;
+      const assets = global.AssetManager;
       const car = new THREE.Group();
-
-      const bodyMat = new THREE.MeshLambertMaterial({ color: 0x0ea5e9 });
-      const accentMat = new THREE.MeshLambertMaterial({ color: 0x0369a1 });
       this.brakeLightMat = new THREE.MeshBasicMaterial({ color: 0x991b1b });
 
-      // 하부 차체
-      const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.65, 4.3), bodyMat);
-      chassis.position.y = 0.62;
-      car.add(chassis);
+      const customCar = assets ? assets.cloneModel('player_car') : null;
+      if (customCar) {
+        car.add(customCar);
+        [-0.58, 0.58].forEach((x) => {
+          const tl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.14, 0.08), this.brakeLightMat);
+          tl.position.set(x, 0.68, 2.12);
+          car.add(tl);
+        });
+      } else {
+        const bodyMat = new THREE.MeshLambertMaterial({ color: 0x0ea5e9 });
+        const accentMat = new THREE.MeshLambertMaterial({ color: 0x0369a1 });
 
-      // 캐빈
-      const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.58, 2.05), accentMat);
-      cabin.position.set(0, 1.18, 0.2);
-      car.add(cabin);
+        const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.65, 4.3), bodyMat);
+        chassis.position.y = 0.62;
+        car.add(chassis);
 
-      // 앞뒤 유리
-      const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.42, 2.12), this.shared.glassMat);
-      windshield.position.set(0, 1.18, 0.2);
-      car.add(windshield);
+        const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.58, 2.05), accentMat);
+        cabin.position.set(0, 1.18, 0.2);
+        car.add(cabin);
 
-      // 리어 스포일러
-      const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.1, 0.35), accentMat);
-      spoiler.position.set(0, 1.12, 1.95);
-      car.add(spoiler);
+        const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.42, 2.12), this.shared.glassMat);
+        windshield.position.set(0, 1.18, 0.2);
+        car.add(windshield);
 
-      // 헤드라이트
-      [-0.68, 0.68].forEach((x) => {
-        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.1), this.shared.headlightMat);
-        hl.position.set(x, 0.66, -2.16);
-        car.add(hl);
+        const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.1, 0.35), accentMat);
+        spoiler.position.set(0, 1.12, 1.95);
+        car.add(spoiler);
 
-        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.1), this.brakeLightMat);
-        tl.position.set(x, 0.68, 2.16);
-        car.add(tl);
-      });
+        [-0.68, 0.68].forEach((x) => {
+          const hl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.1), this.shared.headlightMat);
+          hl.position.set(x, 0.66, -2.16);
+          car.add(hl);
 
-      // 바퀴 4개
-      [
-        [-1.05, 0.42, -1.32],
-        [1.05, 0.42, -1.32],
-        [-1.05, 0.42, 1.32],
-        [1.05, 0.42, 1.32]
-      ].forEach((pos) => {
-        const wheel = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
-        wheel.position.set(pos[0], pos[1], pos[2]);
-        car.add(wheel);
-      });
+          const tl = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.1), this.brakeLightMat);
+          tl.position.set(x, 0.68, 2.16);
+          car.add(tl);
+        });
+
+        [
+          [-1.05, 0.42, -1.32],
+          [1.05, 0.42, -1.32],
+          [-1.05, 0.42, 1.32],
+          [1.05, 0.42, 1.32]
+        ].forEach((pos) => {
+          const wheel = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
+          wheel.position.set(pos[0], pos[1], pos[2]);
+          car.add(wheel);
+        });
+      }
 
       car.position.set(0, 0, 0);
       this.scene.add(car);
@@ -251,40 +283,50 @@
 
     _createTrafficCar(laneIndex) {
       const THREE = global.THREE;
+      const assets = global.AssetManager;
       const car = new THREE.Group();
-      const color = TRAFFIC_COLORS[Math.floor(Math.random() * TRAFFIC_COLORS.length)];
-      const isSuv = Math.random() > 0.6;
-      const bodyHeight = isSuv ? 0.95 : 0.68;
-      const carLength = isSuv ? 4.5 : 4.1;
+      const aiKeys = ['ai_car_01', 'ai_car_02', 'ai_car_03'];
+      const chosenKey = aiKeys[Math.floor(Math.random() * aiKeys.length)];
+      const customAi = assets ? assets.cloneModel(chosenKey) : null;
+      let carLength = 4.2;
 
-      const bodyMat = new THREE.MeshLambertMaterial({ color });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(1.95, bodyHeight, carLength), bodyMat);
-      body.position.y = 0.42 + bodyHeight / 2;
-      car.add(body);
+      if (customAi) {
+        car.add(customAi);
+      } else {
+        const color = TRAFFIC_COLORS[Math.floor(Math.random() * TRAFFIC_COLORS.length)];
+        const isSuv = Math.random() > 0.6;
+        const bodyHeight = isSuv ? 0.95 : 0.68;
+        carLength = isSuv ? 4.5 : 4.1;
 
-      const cabin = new THREE.Mesh(
-        new THREE.BoxGeometry(1.62, isSuv ? 0.65 : 0.52, carLength * 0.52),
-        this.shared.glassMat
-      );
-      cabin.position.set(0, 0.42 + bodyHeight + 0.25, 0.1);
-      car.add(cabin);
+        const bodyMat = new THREE.MeshLambertMaterial({ color });
+        const body = new THREE.Mesh(new THREE.BoxGeometry(1.95, bodyHeight, carLength), bodyMat);
+        body.position.y = 0.42 + bodyHeight / 2;
+        car.add(body);
 
-      [-0.65, 0.65].forEach((x) => {
-        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.18, 0.08), this.shared.taillightMat);
-        tl.position.set(x, 0.72, carLength / 2 + 0.02);
-        car.add(tl);
-      });
+        const cabin = new THREE.Mesh(
+          new THREE.BoxGeometry(1.62, isSuv ? 0.65 : 0.52, carLength * 0.52),
+          this.shared.glassMat
+        );
+        cabin.position.set(0, 0.42 + bodyHeight + 0.25, 0.1);
+        car.add(cabin);
 
-      [
-        [-1.0, 0.42, -1.3],
-        [1.0, 0.42, -1.3],
-        [-1.0, 0.42, 1.3],
-        [1.0, 0.42, 1.3]
-      ].forEach((pos) => {
-        const wheel = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
-        wheel.position.set(pos[0], pos[1], pos[2]);
-        car.add(wheel);
-      });
+        [-0.65, 0.65].forEach((x) => {
+          const tl = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.18, 0.08), this.shared.taillightMat);
+          tl.position.set(x, 0.72, carLength / 2 + 0.02);
+          car.add(tl);
+        });
+
+        [
+          [-1.0, 0.42, -1.3],
+          [1.0, 0.42, -1.3],
+          [-1.0, 0.42, 1.3],
+          [1.0, 0.42, 1.3]
+        ].forEach((pos) => {
+          const wheel = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
+          wheel.position.set(pos[0], pos[1], pos[2]);
+          car.add(wheel);
+        });
+      }
 
       const laneX = this.cfg.LANE_CENTERS[laneIndex];
       car.position.set(laneX, 0, -175);
@@ -459,6 +501,10 @@
     }
 
     _scrollWorld(dz) {
+      if (this.roadTexture) {
+        this.roadTexture.offset.y += dz * 0.13;
+      }
+
       for (let i = 0; i < this.roadLines.length; i += 1) {
         const line = this.roadLines[i];
         line.position.z += dz;

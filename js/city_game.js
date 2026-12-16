@@ -122,15 +122,22 @@
       this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
       this.renderer.setSize(width, height);
       this.renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 2));
+      this.renderer.outputEncoding = THREE.sRGBEncoding;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMappingExposure = 1.12;
       this.container.innerHTML = '';
       this.container.appendChild(this.renderer.domElement);
 
-      const hemiLight = new THREE.HemisphereLight(0xf0f9ff, 0x64748b, 0.95);
+      const hemiLight = new THREE.HemisphereLight(0xf8fafc, 0x64748b, 1.05);
       this.scene.add(hemiLight);
 
-      const sunLight = new THREE.DirectionalLight(0xfffbeb, 0.9);
+      const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.05);
       sunLight.position.set(60, 110, 50);
       this.scene.add(sunLight);
+
+      const fillLight = new THREE.DirectionalLight(0xbfdbfe, 0.45);
+      fillLight.position.set(-55, 65, -45);
+      this.scene.add(fillLight);
 
       // 공유 지오메트리 및 재질
       this.shared.wheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.3, 12);
@@ -162,20 +169,28 @@
       baseGround.position.y = -0.06;
       this.scene.add(baseGround);
 
-      // 2. 아스팔트 도로망 (가로/세로)
-      const asphaltMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+      // 2. 아스팔트 도로망 (가로/세로, 외부 아스팔트 텍스처 적용)
+      const assets = global.AssetManager;
+      const nsAsphaltTex = assets ? assets.getTiledTexture('asphalt', 2, Math.round(totalSpan / 7)) : null;
+      const ewAsphaltTex = assets ? assets.getTiledTexture('asphalt', Math.round(totalSpan / 7), 2) : null;
+      const nsAsphaltMat = nsAsphaltTex
+        ? new THREE.MeshStandardMaterial({ map: nsAsphaltTex, roughness: 0.92, metalness: 0.05 })
+        : new THREE.MeshLambertMaterial({ color: 0x334155 });
+      const ewAsphaltMat = ewAsphaltTex
+        ? new THREE.MeshStandardMaterial({ map: ewAsphaltTex, roughness: 0.92, metalness: 0.05 })
+        : new THREE.MeshLambertMaterial({ color: 0x334155 });
       const yellowLineMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
       const whiteLineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
 
       this.gridCoords.forEach((coord) => {
         // 남북(NS) 도로
-        const nsRoad = new THREE.Mesh(new THREE.PlaneGeometry(roadW, totalSpan), asphaltMat);
+        const nsRoad = new THREE.Mesh(new THREE.PlaneGeometry(roadW, totalSpan), nsAsphaltMat);
         nsRoad.rotation.x = -Math.PI / 2;
         nsRoad.position.set(coord, 0.0, 0);
         this.scene.add(nsRoad);
 
         // 동서(EW) 도로
-        const ewRoad = new THREE.Mesh(new THREE.PlaneGeometry(totalSpan, roadW), asphaltMat);
+        const ewRoad = new THREE.Mesh(new THREE.PlaneGeometry(totalSpan, roadW), ewAsphaltMat);
         ewRoad.rotation.x = -Math.PI / 2;
         ewRoad.position.set(0, 0.005, coord);
         this.scene.add(ewRoad);
@@ -332,36 +347,40 @@
     _createTrafficLight(x, z, rotY) {
       const THREE = global.THREE;
       const group = new THREE.Group();
+      const assets = global.AssetManager;
 
       const poleMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
       const housingMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
 
-      // 수직 기둥
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 5.8, 8), poleMat);
-      pole.position.y = 2.9;
-      group.add(pole);
+      const customPost = assets ? assets.cloneModel('traffic_light') : null;
+      if (customPost) {
+        group.add(customPost);
+      } else {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 5.8, 8), poleMat);
+        pole.position.y = 2.9;
+        group.add(pole);
+      }
 
-      // 차도 위로 뻗은 수평 암
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.18, 0.18), poleMat);
-      arm.position.set(-2.1, 5.5, 0);
+      // 차도 위로 뻗은 수평 암 + 실시간 색상 변경 3색 신호등 헤드
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.16, 0.16), poleMat);
+      arm.position.set(-2.1, 5.35, 0);
       group.add(arm);
 
-      // 신호등 함체 (운전자 방향 +Z를 향하도록 구성)
       const housing = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.88, 0.42), housingMat);
-      housing.position.set(-3.1, 5.5, 0);
+      housing.position.set(-3.1, 5.35, 0);
       group.add(housing);
 
       const lampGeo = new THREE.CircleGeometry(0.27, 12);
       const redLamp = new THREE.Mesh(lampGeo, this.shared.lampOffMat);
-      redLamp.position.set(-3.82, 5.5, 0.23);
+      redLamp.position.set(-3.82, 5.35, 0.23);
       group.add(redLamp);
 
       const yellowLamp = new THREE.Mesh(lampGeo, this.shared.lampOffMat);
-      yellowLamp.position.set(-3.1, 5.5, 0.23);
+      yellowLamp.position.set(-3.1, 5.35, 0.23);
       group.add(yellowLamp);
 
       const greenLamp = new THREE.Mesh(lampGeo, this.shared.lampOffMat);
-      greenLamp.position.set(-2.38, 5.5, 0.23);
+      greenLamp.position.set(-2.38, 5.35, 0.23);
       group.add(greenLamp);
 
       group.position.set(x, 0, z);
@@ -410,7 +429,7 @@
 
     _buildBlocksAndSidewalks(halfRoad) {
       const THREE = global.THREE;
-      const sidewalkMat = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
+      const assets = global.AssetManager;
       const curbEdgeMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8 });
       const trunkMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
       const foliageMat = new THREE.MeshLambertMaterial({ color: 0x15803d });
@@ -418,6 +437,11 @@
 
       const trunkGeo = new THREE.CylinderGeometry(0.22, 0.28, 2.2, 6);
       const foliageGeo = new THREE.DodecahedronGeometry(1.45, 0);
+      const buildingKeys = ['building_01', 'building_02', 'building_03', 'building_04', 'building_05'];
+      const treeKeys = ['tree_01', 'tree_02'];
+      const hasCustomBuildings = assets && assets.hasModel('building_01');
+      const hasCustomTrees = assets && assets.hasModel('tree_01');
+      const hasCustomLamp = assets && assets.hasModel('street_lamp');
 
       // 격자 안쪽 및 외곽 블록 좌표 범위 생성
       const ranges = [];
@@ -440,7 +464,14 @@
           const cx = (x0 + x1) / 2;
           const cz = (z0 + z1) / 2;
 
-          // 단차가 있는 보도블록 인도 + 경계석
+          // 단차가 있는 보도블록 인도 + 경계석 (외부 보도블록 텍스처 적용)
+          const swTex = assets
+            ? assets.getTiledTexture('sidewalk', Math.max(2, Math.round(w / 5)), Math.max(2, Math.round(d / 5)))
+            : null;
+          const sidewalkMat = swTex
+            ? new THREE.MeshStandardMaterial({ map: swTex, roughness: 0.9, metalness: 0.04 })
+            : new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
+
           const sidewalk = new THREE.Mesh(new THREE.BoxGeometry(w, curbH, d), sidewalkMat);
           sidewalk.position.set(cx, curbH / 2, cz);
           this.scene.add(sidewalk);
@@ -452,30 +483,52 @@
           curbTrim.position.set(cx, curbH * 0.23, cz);
           this.scene.add(curbTrim);
 
-          // 인도 가장자리 가로수 (코너에서 약간 안쪽에 배치하여 시야 확보)
-          const inset = 2.0;
+          // 인도 가장자리 가로수 & 가로등 배치 (내부 블록 기준)
+          const inset = 2.1;
           if (w > 24 && d > 24) {
             const treePositions = [
-              [x0 + inset, cz - 10],
-              [x0 + inset, cz + 10],
-              [x1 - inset, cz - 10],
-              [x1 - inset, cz + 10],
-              [cx - 10, z0 + inset],
-              [cx + 10, z0 + inset],
-              [cx - 10, z1 - inset],
-              [cx + 10, z1 - inset]
+              [x0 + inset, cz - 11],
+              [x1 - inset, cz + 11],
+              [cx - 11, z0 + inset],
+              [cx + 11, z1 - inset]
             ];
-            treePositions.forEach(([tx, tz]) => {
-              const tree = new THREE.Group();
-              const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-              trunk.position.y = 1.1;
-              tree.add(trunk);
-              const foliage = new THREE.Mesh(foliageGeo, foliageMat);
-              foliage.position.y = 3.0;
-              tree.add(foliage);
-              tree.position.set(tx, curbH, tz);
-              this.scene.add(tree);
+            treePositions.forEach(([tx, tz], tIdx) => {
+              const tKey = treeKeys[(bxIdx + bzIdx + tIdx) % treeKeys.length];
+              const customTree = hasCustomTrees ? assets.cloneModel(tKey) : null;
+              if (customTree) {
+                customTree.position.set(tx, curbH, tz);
+                customTree.rotation.y = ((bxIdx * 3 + tIdx) % 4) * (Math.PI / 2);
+                this.scene.add(customTree);
+              } else {
+                const tree = new THREE.Group();
+                const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+                trunk.position.y = 1.1;
+                tree.add(trunk);
+                const foliage = new THREE.Mesh(foliageGeo, foliageMat);
+                foliage.position.y = 3.0;
+                tree.add(foliage);
+                tree.position.set(tx, curbH, tz);
+                this.scene.add(tree);
+              }
             });
+
+            // 가로등 (인도에서 차도 방향으로 +Z 팔이 뻗도록 회전 배치)
+            if (hasCustomLamp) {
+              const lampSpecs = [
+                { x: x0 + 1.3, z: cz + 10, rotY: -Math.PI / 2 },
+                { x: x1 - 1.3, z: cz - 10, rotY: Math.PI / 2 },
+                { x: cx + 10, z: z0 + 1.3, rotY: Math.PI },
+                { x: cx - 10, z: z1 - 1.3, rotY: 0 }
+              ];
+              lampSpecs.forEach((ls) => {
+                const lamp = assets.cloneModel('street_lamp');
+                if (lamp) {
+                  lamp.position.set(ls.x, curbH, ls.z);
+                  lamp.rotation.y = ls.rotY;
+                  this.scene.add(lamp);
+                }
+              });
+            }
           }
 
           // 인도 안쪽 상가/도심 빌딩 배치
@@ -490,29 +543,36 @@
             for (let sc = 0; sc < subCols; sc += 1) {
               for (let sr = 0; sr < subRows; sr += 1) {
                 const seed = (bxIdx * 17 + bzIdx * 31 + sc * 7 + sr * 13) % 97;
-                const bW = cellW * (0.72 + (seed % 5) * 0.04);
-                const bD = cellD * (0.72 + ((seed + 2) % 5) * 0.04);
-                const bH = 8 + (seed % 6) * 4.2;
-
                 const bx = (x0 + swW) + (sc + 0.5) * cellW;
                 const bz = (z0 + swW) + (sr + 0.5) * cellD;
-                const color = BUILDING_PALETTE[seed % BUILDING_PALETTE.length];
 
-                const building = new THREE.Mesh(
-                  new THREE.BoxGeometry(bW, bH, bD),
-                  new THREE.MeshLambertMaterial({ color })
-                );
-                building.position.set(bx, curbH + bH / 2, bz);
-                this.scene.add(building);
+                const bKey = buildingKeys[seed % buildingKeys.length];
+                const customBld = hasCustomBuildings ? assets.cloneModel(bKey) : null;
+                if (customBld) {
+                  customBld.position.set(bx, curbH, bz);
+                  customBld.rotation.y = (seed % 4) * (Math.PI / 2);
+                  this.scene.add(customBld);
+                } else {
+                  const bW = cellW * (0.72 + (seed % 5) * 0.04);
+                  const bD = cellD * (0.72 + ((seed + 2) % 5) * 0.04);
+                  const bH = 8 + (seed % 6) * 4.2;
+                  const color = BUILDING_PALETTE[seed % BUILDING_PALETTE.length];
 
-                // 건물 창문 밴드 (간단하고 가벼운 띠 형태)
-                for (let wy = 3.2; wy < bH - 1.5; wy += 3.2) {
-                  const band = new THREE.Mesh(
-                    new THREE.BoxGeometry(bW + 0.08, 1.05, bD + 0.08),
-                    windowMat
+                  const building = new THREE.Mesh(
+                    new THREE.BoxGeometry(bW, bH, bD),
+                    new THREE.MeshLambertMaterial({ color })
                   );
-                  band.position.set(bx, curbH + wy, bz);
-                  this.scene.add(band);
+                  building.position.set(bx, curbH + bH / 2, bz);
+                  this.scene.add(building);
+
+                  for (let wy = 3.2; wy < bH - 1.5; wy += 3.2) {
+                    const band = new THREE.Mesh(
+                      new THREE.BoxGeometry(bW + 0.08, 1.05, bD + 0.08),
+                      windowMat
+                    );
+                    band.position.set(bx, curbH + wy, bz);
+                    this.scene.add(band);
+                  }
                 }
               }
             }
@@ -523,62 +583,80 @@
 
     _buildPlayerCar() {
       const THREE = global.THREE;
+      const assets = global.AssetManager;
       const car = new THREE.Group();
 
-      const bodyMat = new THREE.MeshLambertMaterial({ color: 0x0284c7 });
-      const roofMat = new THREE.MeshLambertMaterial({ color: 0x0369a1 });
       this.brakeLightMat = new THREE.MeshBasicMaterial({ color: 0x7f1d1d });
       this.leftBlinkerMat = new THREE.MeshBasicMaterial({ color: 0x78350f });
       this.rightBlinkerMat = new THREE.MeshBasicMaterial({ color: 0x78350f });
-
-      const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.62, 4.1), bodyMat);
-      chassis.position.y = 0.58;
-      car.add(chassis);
-
-      const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.56, 2.0), roofMat);
-      cabin.position.set(0, 1.12, 0.15);
-      car.add(cabin);
-
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.42, 2.08), this.shared.glassMat);
-      glass.position.set(0, 1.12, 0.15);
-      car.add(glass);
-
-      // 헤드라이트 / 브레이크등 / 방향지시등
-      [-0.64, 0.64].forEach((x) => {
-        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.16, 0.08), this.shared.headlightMat);
-        hl.position.set(x, 0.62, -2.06);
-        car.add(hl);
-
-        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.08), this.brakeLightMat);
-        tl.position.set(x, 0.65, 2.06);
-        car.add(tl);
-      });
-
-      const leftBlink = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.1), this.leftBlinkerMat);
-      leftBlink.position.set(-0.88, 0.65, 2.06);
-      car.add(leftBlink);
-
-      const rightBlink = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.1), this.rightBlinkerMat);
-      rightBlink.position.set(0.88, 0.65, 2.06);
-      car.add(rightBlink);
-
-      // 앞바퀴 (조향각에 따라 실제 회전)
       this.frontWheelPivots = [];
-      [-0.98, 0.98].forEach((x) => {
-        const pivot = new THREE.Group();
-        pivot.position.set(x, 0.38, -1.28);
-        const w = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
-        pivot.add(w);
-        car.add(pivot);
-        this.frontWheelPivots.push(pivot);
-      });
 
-      // 뒷바퀴
-      [-0.98, 0.98].forEach((x) => {
-        const w = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
-        w.position.set(x, 0.38, 1.28);
-        car.add(w);
-      });
+      const customCar = assets ? assets.cloneModel('player_car') : null;
+      if (customCar) {
+        car.add(customCar);
+
+        // 후면 브레이크등 및 좌/우 방향지시등 시각 인디케이터 유지
+        [-0.58, 0.58].forEach((x) => {
+          const tl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.14, 0.08), this.brakeLightMat);
+          tl.position.set(x, 0.68, 2.12);
+          car.add(tl);
+        });
+        const leftBlink = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.09), this.leftBlinkerMat);
+        leftBlink.position.set(-0.84, 0.68, 2.12);
+        car.add(leftBlink);
+
+        const rightBlink = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.09), this.rightBlinkerMat);
+        rightBlink.position.set(0.84, 0.68, 2.12);
+        car.add(rightBlink);
+      } else {
+        const bodyMat = new THREE.MeshLambertMaterial({ color: 0x0284c7 });
+        const roofMat = new THREE.MeshLambertMaterial({ color: 0x0369a1 });
+
+        const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.62, 4.1), bodyMat);
+        chassis.position.y = 0.58;
+        car.add(chassis);
+
+        const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.56, 2.0), roofMat);
+        cabin.position.set(0, 1.12, 0.15);
+        car.add(cabin);
+
+        const glass = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.42, 2.08), this.shared.glassMat);
+        glass.position.set(0, 1.12, 0.15);
+        car.add(glass);
+
+        [-0.64, 0.64].forEach((x) => {
+          const hl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.16, 0.08), this.shared.headlightMat);
+          hl.position.set(x, 0.62, -2.06);
+          car.add(hl);
+
+          const tl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.08), this.brakeLightMat);
+          tl.position.set(x, 0.65, 2.06);
+          car.add(tl);
+        });
+
+        const leftBlink = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.1), this.leftBlinkerMat);
+        leftBlink.position.set(-0.88, 0.65, 2.06);
+        car.add(leftBlink);
+
+        const rightBlink = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.1), this.rightBlinkerMat);
+        rightBlink.position.set(0.88, 0.65, 2.06);
+        car.add(rightBlink);
+
+        [-0.98, 0.98].forEach((x) => {
+          const pivot = new THREE.Group();
+          pivot.position.set(x, 0.38, -1.28);
+          const w = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
+          pivot.add(w);
+          car.add(pivot);
+          this.frontWheelPivots.push(pivot);
+        });
+
+        [-0.98, 0.98].forEach((x) => {
+          const w = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
+          w.position.set(x, 0.38, 1.28);
+          car.add(w);
+        });
+      }
 
       this.scene.add(car);
       this.playerCar = car;
@@ -621,32 +699,40 @@
         { ix: 1, iz: 0, dirIdx: 1 }
       ];
 
+      const assets = global.AssetManager;
+      const aiKeys = ['ai_car_01', 'ai_car_02', 'ai_car_03'];
+
       spawnConfigs.forEach((sc, idx) => {
         const dir = DIRECTIONS[sc.dirIdx];
         const car = new THREE.Group();
-        const color = AI_CAR_COLORS[idx % AI_CAR_COLORS.length];
+        const customAi = assets ? assets.cloneModel(aiKeys[idx % aiKeys.length]) : null;
 
-        const body = new THREE.Mesh(
-          new THREE.BoxGeometry(1.85, 0.65, 3.9),
-          new THREE.MeshLambertMaterial({ color })
-        );
-        body.position.y = 0.6;
-        car.add(body);
+        if (customAi) {
+          car.add(customAi);
+        } else {
+          const color = AI_CAR_COLORS[idx % AI_CAR_COLORS.length];
+          const body = new THREE.Mesh(
+            new THREE.BoxGeometry(1.85, 0.65, 3.9),
+            new THREE.MeshLambertMaterial({ color })
+          );
+          body.position.y = 0.6;
+          car.add(body);
 
-        const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.5, 1.9), this.shared.glassMat);
-        cabin.position.y = 1.15;
-        car.add(cabin);
+          const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.5, 1.9), this.shared.glassMat);
+          cabin.position.y = 1.15;
+          car.add(cabin);
 
-        [
-          [-0.94, 0.38, -1.2],
-          [0.94, 0.38, -1.2],
-          [-0.94, 0.38, 1.2],
-          [0.94, 0.38, 1.2]
-        ].forEach((p) => {
-          const w = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
-          w.position.set(p[0], p[1], p[2]);
-          car.add(w);
-        });
+          [
+            [-0.94, 0.38, -1.2],
+            [0.94, 0.38, -1.2],
+            [-0.94, 0.38, 1.2],
+            [0.94, 0.38, 1.2]
+          ].forEach((p) => {
+            const w = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
+            w.position.set(p[0], p[1], p[2]);
+            car.add(w);
+          });
+        }
 
         // 우측 통행 차선 오프셋 계산: rightVec = (-dz, dx)
         const rx = -dir.dz;
