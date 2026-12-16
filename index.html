@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Motion Driver 1 - 모션캡쳐 3D 드라이브 게임</title>
+  <link rel="stylesheet" href="css/style.css" />
+
+  <!-- 하위 호환성과 안정성이 검증된 오픈소스 라이브러리 (비용 0원) -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js" crossorigin="anonymous" defer></script>
+
+  <script src="js/config.js" defer></script>
+  <script src="js/audio.js" defer></script>
+  <script src="js/motion.js" defer></script>
+  <script src="js/game.js" defer></script>
+  <script src="js/main.js" defer></script>
+</head>
+<body>
+  <!-- 3D 게임 캔버스 컨테이너 -->
+  <div id="game-container" aria-label="3D 드라이브 게임 화면"></div>
+
+  <!-- 숨겨진 원본 웹캠 비디오 요소 -->
+  <video id="webcam-video" playsinline muted autoplay style="display: none;"></video>
+
+  <!-- 상단 HUD -->
+  <header id="hud-top" class="hud hidden">
+    <div class="hud-card">
+      <span class="hud-label">SCORE</span>
+      <span id="hud-score" class="hud-value">0</span>
+    </div>
+    <div class="hud-card">
+      <span class="hud-label">DISTANCE</span>
+      <span id="hud-distance" class="hud-value">0 m</span>
+    </div>
+    <div class="hud-card">
+      <span class="hud-label">LIFE</span>
+      <span id="hud-lives" class="hud-value hearts">♥♥♥</span>
+    </div>
+    <div class="hud-card">
+      <span class="hud-label">BEST</span>
+      <span id="hud-best" class="hud-value">0</span>
+    </div>
+    <div class="hud-actions">
+      <button id="btn-mute" class="icon-btn" title="사운드 켜기/끄기">🔊</button>
+      <button id="btn-pause" class="icon-btn" title="일시정지">⏸</button>
+    </div>
+  </header>
+
+  <!-- 중앙 알림 배너 (니어미스, 경고 등) -->
+  <div id="toast-banner" class="toast-banner hidden"></div>
+
+  <!-- 하단 계기판 & 가상 핸들 -->
+  <section id="hud-bottom" class="hud hidden">
+    <div class="speedometer">
+      <div id="hud-speed" class="speed-number">0</div>
+      <div class="speed-unit">km/h</div>
+      <div class="pedal-indicators">
+        <span id="ind-gas" class="pedal">GAS</span>
+        <span id="ind-brake" class="pedal">BRK</span>
+      </div>
+    </div>
+
+    <div class="wheel-hud">
+      <svg id="steering-wheel-svg" viewBox="0 0 120 120" class="steering-wheel-svg" aria-hidden="true">
+        <circle cx="60" cy="60" r="50" fill="none" stroke="#38bdf8" stroke-width="10" />
+        <circle cx="60" cy="60" r="14" fill="#0f172a" stroke="#38bdf8" stroke-width="4" />
+        <line x1="14" y1="60" x2="46" y2="60" stroke="#94a3b8" stroke-width="8" stroke-linecap="round" />
+        <line x1="74" y1="60" x2="106" y2="60" stroke="#94a3b8" stroke-width="8" stroke-linecap="round" />
+        <line x1="60" y1="74" x2="60" y2="106" stroke="#94a3b8" stroke-width="8" stroke-linecap="round" />
+        <rect x="55" y="6" width="10" height="10" rx="2" fill="#f43f5e" />
+      </svg>
+      <div id="hud-steer-deg" class="steer-deg">0°</div>
+    </div>
+  </section>
+
+  <!-- 우측 하단 모션캡쳐 PiP 모니터 -->
+  <aside id="webcam-panel" class="webcam-panel hidden">
+    <div class="webcam-header">
+      <span id="motion-status-dot" class="status-dot offline"></span>
+      <span id="motion-status-text">카메라 대기 중</span>
+    </div>
+    <canvas id="motion-canvas" width="280" height="190"></canvas>
+    <div id="gesture-label" class="gesture-label">양손을 화면에 보여주세요</div>
+  </aside>
+
+  <!-- 시작 / 설정 오버레이 -->
+  <div id="start-overlay" class="overlay">
+    <div class="modal-card">
+      <div class="badge">MOTION CAPTURE 3D RACING</div>
+      <h1>MOTION DRIVER 1</h1>
+      <p class="subtitle">웹캠 양손 모션캡쳐로 가상의 핸들을 돌려 고속도로를 질주하세요.</p>
+
+      <div class="settings-grid">
+        <div class="setting-group">
+          <label for="select-input-mode">조작 방식</label>
+          <select id="select-input-mode">
+            <option value="motion_grip" selected>모션캡쳐 (주먹=가속 / 손펴기=브레이크)</option>
+            <option value="motion_auto">모션캡쳐 (자동 가속 / 손펴기=브레이크)</option>
+            <option value="keyboard">키보드 모드 (WASD / 방향키)</option>
+          </select>
+        </div>
+        <div class="setting-group">
+          <label for="range-sensitivity">핸들 민감도: <strong id="sensitivity-value">1.0x</strong></label>
+          <input id="range-sensitivity" type="range" min="0.6" max="1.8" step="0.1" value="1.0" />
+        </div>
+      </div>
+
+      <div class="guide-box">
+        <div><strong>조향:</strong> 양손으로 핸들을 잡듯 좌우로 기울이기</div>
+        <div><strong>가속/감속:</strong> 양손 주먹 쥐기(가속) · 손바닥 펴기(브레이크)</div>
+        <div><strong>비상 조작:</strong> 주행 중에도 키보드(←/→/↑/↓)로 즉시 조작 가능</div>
+      </div>
+
+      <div id="camera-error-box" class="error-box hidden"></div>
+
+      <button id="btn-start" class="primary-btn">드라이브 시작</button>
+    </div>
+  </div>
+
+  <!-- 일시정지 오버레이 -->
+  <div id="pause-overlay" class="overlay hidden">
+    <div class="modal-card compact">
+      <h2>일시정지</h2>
+      <p class="subtitle">잠시 숨을 고른 뒤 주행을 이어가세요.</p>
+      <div class="btn-row">
+        <button id="btn-resume" class="primary-btn">계속 주행</button>
+        <button id="btn-quit" class="secondary-btn">메인 메뉴</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 게임 오버 오버레이 -->
+  <div id="gameover-overlay" class="overlay hidden">
+    <div class="modal-card compact">
+      <div class="badge danger">CRASHED</div>
+      <h2>주행 종료</h2>
+      <div class="result-stats">
+        <div><span>최종 점수</span><strong id="final-score">0</strong></div>
+        <div><span>주행 거리</span><strong id="final-distance">0 m</strong></div>
+        <div><span>최고 기록</span><strong id="final-best">0</strong></div>
+      </div>
+      <div class="btn-row">
+        <button id="btn-restart" class="primary-btn">다시 달리기</button>
+        <button id="btn-menu" class="secondary-btn">설정 변경</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
