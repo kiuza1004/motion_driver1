@@ -6,10 +6,10 @@
    */
   const GAME_CONFIG = {
     // 도로 및 차선 규격 (3D 월드 단위: 미터 근사)
-    ROAD_WIDTH: 14,
+    ROAD_WIDTH: 22,
     LANE_COUNT: 4,
-    LANE_CENTERS: [-4.9, -1.65, 1.65, 4.9],
-    MAX_PLAYER_X: 5.7,
+    LANE_CENTERS: [-7.8, -2.6, 2.6, 7.8],
+    MAX_PLAYER_X: 9.4,
 
     // 차량 주행 물리 (m/s 기준, 표시 시 km/h 변환)
     MIN_SPEED: 8,
@@ -50,13 +50,13 @@
     STORAGE_BEST_KEY: 'motion_driver1_best_score',
     STORAGE_CITY_BEST_KEY: 'motion_driver1_city_best_score',
 
-    // 일반 도심 사거리 정밀 주행 파라미터
+    // 일반 도심 사거리 정밀 주행 파라미터 (넓은 도심 대로 규격)
     CITY: {
       GRID_COUNT: 4,            // 4x4 사거리 격자
-      BLOCK_SIZE: 68,           // 사거리 중심 간 거리 (m)
-      ROAD_WIDTH: 14,           // 왕복 4차선 도로 폭 (m)
-      LANE_WIDTH: 3.5,          // 1개 차선 폭 (m)
-      SIDEWALK_WIDTH: 3.8,      // 인도 폭 (m)
+      BLOCK_SIZE: 96,           // 사거리 중심 간 거리 (m)
+      ROAD_WIDTH: 24,           // 왕복 4차선 넓은 대로 폭 (m)
+      LANE_WIDTH: 6.0,          // 1개 차선 여유 폭 (m)
+      SIDEWALK_WIDTH: 6.0,      // 넓은 보행자 인도 폭 (m)
       CURB_HEIGHT: 0.22,        // 인도 경계석 높이 (m)
 
       // 정밀 주행 차량 물리 (m/s, 1 m/s = 3.6 km/h)

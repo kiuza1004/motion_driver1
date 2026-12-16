@@ -109,7 +109,7 @@
 
       // 아스팔트 도로 (외부 텍스처 스크롤 지원)
       const assets = global.AssetManager;
-      this.roadTexture = assets ? assets.getTiledTexture('asphalt', 2, 42) : null;
+      this.roadTexture = assets ? assets.getTiledTexture('asphalt', 3, 42) : null;
       const roadGeo = new THREE.PlaneGeometry(this.cfg.ROAD_WIDTH, 320);
       const roadMat = this.roadTexture
         ? new THREE.MeshStandardMaterial({ map: this.roadTexture, roughness: 0.92, metalness: 0.05 })
@@ -138,11 +138,11 @@
         this.scene.add(rail);
       });
 
-      // 점선 차선 (이동 스크롤용)
-      const dashGeo = new THREE.PlaneGeometry(0.18, 3.6);
+      // 점선 차선 (이동 스크롤용, 22m 4차선 기준)
+      const dashGeo = new THREE.PlaneGeometry(0.22, 3.8);
       const dashMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
       const centerMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
-      const dividerXs = [-3.28, 0, 3.28];
+      const dividerXs = [-5.2, 0, 5.2];
 
       for (let z = 20; z >= -200; z -= 10) {
         dividerXs.forEach((x) => {
@@ -192,7 +192,7 @@
           const customTree = assets ? assets.cloneModel(treeKeys[idx % treeKeys.length]) : null;
           if (customTree) {
             customTree.position.set(
-              side * (this.cfg.ROAD_WIDTH / 2 + 5.8 + Math.random() * 6),
+              side * (this.cfg.ROAD_WIDTH / 2 + 7.5 + Math.random() * 6),
               0,
               z - Math.random() * 8
             );

@@ -100,7 +100,7 @@
       }
       this.minCoord = this.gridCoords[0];
       this.maxCoord = this.gridCoords[n - 1];
-      this.worldBound = this.maxCoord + 15;
+      this.worldBound = this.maxCoord + 22;
     }
 
     _initThree() {
@@ -112,11 +112,11 @@
       this.scene = new THREE.Scene();
       // 밝은 주간 도심 하늘색 (신호등/노면/인도 시인성 최적화)
       this.scene.background = new THREE.Color(0x93c5fd);
-      this.scene.fog = new THREE.Fog(0xbfdbfe, 85, 220);
+      this.scene.fog = new THREE.Fog(0xbfdbfe, 130, 340);
 
       const width = this.container.clientWidth || global.innerWidth;
       const height = this.container.clientHeight || global.innerHeight;
-      this.camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 260);
+      this.camera = new THREE.PerspectiveCamera(66, width / height, 0.1, 380);
       this.camLookTarget = new THREE.Vector3(0, 1.4, -10);
 
       this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -158,11 +158,11 @@
       const THREE = global.THREE;
       const roadW = this.cfg.ROAD_WIDTH;
       const halfRoad = roadW / 2;
-      const totalSpan = (this.maxCoord - this.minCoord) + 44;
+      const totalSpan = (this.maxCoord - this.minCoord) + 60;
 
       // 1. 기본 지면
       const baseGround = new THREE.Mesh(
-        new THREE.PlaneGeometry(totalSpan + 140, totalSpan + 140),
+        new THREE.PlaneGeometry(totalSpan + 160, totalSpan + 160),
         new THREE.MeshLambertMaterial({ color: 0x86efac })
       );
       baseGround.rotation.x = -Math.PI / 2;
@@ -171,8 +171,8 @@
 
       // 2. 아스팔트 도로망 (가로/세로, 외부 아스팔트 텍스처 적용)
       const assets = global.AssetManager;
-      const nsAsphaltTex = assets ? assets.getTiledTexture('asphalt', 2, Math.round(totalSpan / 7)) : null;
-      const ewAsphaltTex = assets ? assets.getTiledTexture('asphalt', Math.round(totalSpan / 7), 2) : null;
+      const nsAsphaltTex = assets ? assets.getTiledTexture('asphalt', 3, Math.round(totalSpan / 8)) : null;
+      const ewAsphaltTex = assets ? assets.getTiledTexture('asphalt', Math.round(totalSpan / 8), 3) : null;
       const nsAsphaltMat = nsAsphaltTex
         ? new THREE.MeshStandardMaterial({ map: nsAsphaltTex, roughness: 0.92, metalness: 0.05 })
         : new THREE.MeshLambertMaterial({ color: 0x334155 });
@@ -197,11 +197,11 @@
       });
 
       // 3. 차선(중앙 황색 복선 + 백색 점선) 구간별 배치 (사거리 내부 제외)
-      const segLen = this.cfg.BLOCK_SIZE - roadW - 10;
-      const centerLineGeoZ = new THREE.PlaneGeometry(0.16, segLen);
-      const centerLineGeoX = new THREE.PlaneGeometry(segLen, 0.16);
-      const dashGeoZ = new THREE.PlaneGeometry(0.14, 3.0);
-      const dashGeoX = new THREE.PlaneGeometry(3.0, 0.14);
+      const segLen = this.cfg.BLOCK_SIZE - roadW - 14;
+      const centerLineGeoZ = new THREE.PlaneGeometry(0.22, segLen);
+      const centerLineGeoX = new THREE.PlaneGeometry(segLen, 0.22);
+      const dashGeoZ = new THREE.PlaneGeometry(0.18, 3.6);
+      const dashGeoX = new THREE.PlaneGeometry(3.6, 0.18);
 
       for (let i = 0; i < this.gridCoords.length; i += 1) {
         const roadCoord = this.gridCoords[i];
@@ -251,10 +251,10 @@
 
     _buildIntersections(halfRoad, whiteLineMat) {
       const THREE = global.THREE;
-      const stripeGeoNS = new THREE.PlaneGeometry(0.65, 2.8);
-      const stripeGeoEW = new THREE.PlaneGeometry(2.8, 0.65);
-      const stopLineGeoNS = new THREE.PlaneGeometry(halfRoad - 0.8, 0.42);
-      const stopLineGeoEW = new THREE.PlaneGeometry(0.42, halfRoad - 0.8);
+      const stripeGeoNS = new THREE.PlaneGeometry(0.85, 3.4);
+      const stripeGeoEW = new THREE.PlaneGeometry(3.4, 0.85);
+      const stopLineGeoNS = new THREE.PlaneGeometry(halfRoad - 1.0, 0.55);
+      const stopLineGeoEW = new THREE.PlaneGeometry(0.55, halfRoad - 1.0);
 
       const cycleLen = (this.cfg.GREEN_SEC + this.cfg.YELLOW_SEC + this.cfg.ALL_RED_SEC) * 2;
 
@@ -264,16 +264,16 @@
           const cz = this.gridCoords[iz];
 
           // 4면 횡단보도 + 정지선
-          for (let s = -halfRoad + 1.2; s <= halfRoad - 1.2; s += 1.45) {
+          for (let s = -halfRoad + 1.4; s <= halfRoad - 1.4; s += 1.8) {
             // 북쪽 & 남쪽 횡단보도
-            [cz - halfRoad - 1.8, cz + halfRoad + 1.8].forEach((zPos) => {
+            [cz - halfRoad - 2.2, cz + halfRoad + 2.2].forEach((zPos) => {
               const stripe = new THREE.Mesh(stripeGeoNS, whiteLineMat);
               stripe.rotation.x = -Math.PI / 2;
               stripe.position.set(cx + s, 0.025, zPos);
               this.scene.add(stripe);
             });
             // 서쪽 & 동쪽 횡단보도
-            [cx - halfRoad - 1.8, cx + halfRoad + 1.8].forEach((xPos) => {
+            [cx - halfRoad - 2.2, cx + halfRoad + 2.2].forEach((xPos) => {
               const stripe = new THREE.Mesh(stripeGeoEW, whiteLineMat);
               stripe.rotation.x = -Math.PI / 2;
               stripe.position.set(xPos, 0.025, cz + s);
@@ -282,28 +282,25 @@
           }
 
           // 우측 통행 기준 4개 진입 정지선
-          // 북행(N) 진입: cz + halfRoad + 4.0, 우측 차선(+X)
+          const stopOffset = halfRoad + 4.8;
           const stopN = new THREE.Mesh(stopLineGeoNS, whiteLineMat);
           stopN.rotation.x = -Math.PI / 2;
-          stopN.position.set(cx + halfRoad / 2, 0.028, cz + halfRoad + 4.1);
+          stopN.position.set(cx + halfRoad / 2, 0.028, cz + stopOffset);
           this.scene.add(stopN);
 
-          // 남행(S) 진입: cz - halfRoad - 4.0, 우측 차선(-X)
           const stopS = new THREE.Mesh(stopLineGeoNS, whiteLineMat);
           stopS.rotation.x = -Math.PI / 2;
-          stopS.position.set(cx - halfRoad / 2, 0.028, cz - halfRoad - 4.1);
+          stopS.position.set(cx - halfRoad / 2, 0.028, cz - stopOffset);
           this.scene.add(stopS);
 
-          // 동행(E) 진입: cx - halfRoad - 4.0, 우측 차선(+Z)
           const stopE = new THREE.Mesh(stopLineGeoEW, whiteLineMat);
           stopE.rotation.x = -Math.PI / 2;
-          stopE.position.set(cx - halfRoad - 4.1, 0.028, cz + halfRoad / 2);
+          stopE.position.set(cx - stopOffset, 0.028, cz + halfRoad / 2);
           this.scene.add(stopE);
 
-          // 서행(W) 진입: cx + halfRoad + 4.0, 우측 차선(-Z)
           const stopW = new THREE.Mesh(stopLineGeoEW, whiteLineMat);
           stopW.rotation.x = -Math.PI / 2;
-          stopW.position.set(cx + halfRoad + 4.1, 0.028, cz - halfRoad / 2);
+          stopW.position.set(cx + stopOffset, 0.028, cz - halfRoad / 2);
           this.scene.add(stopW);
 
           // 4방향 신호등 (한국식 교차로 건너편 우측 배치 -> 정지선에서 전방 시인성 확보)
@@ -312,18 +309,14 @@
             EW: []
           };
 
-          // 북행 운전자용 신호등 (교차로 북동 코너, 남쪽 +Z를 바라봄)
-          lights.NS.push(this._createTrafficLight(cx + halfRoad + 1.0, cz - halfRoad - 1.2, 0));
-          // 남행 운전자용 신호등 (교차로 남서 코너, 북쪽 -Z를 바라봄)
-          lights.NS.push(this._createTrafficLight(cx - halfRoad - 1.0, cz + halfRoad + 1.2, Math.PI));
-          // 동행 운전자용 신호등 (교차로 남동 코너, 서쪽 -X를 바라봄)
-          lights.EW.push(this._createTrafficLight(cx + halfRoad + 1.2, cz + halfRoad + 1.0, -Math.PI / 2));
-          // 서행 운전자용 신호등 (교차로 북서 코너, 동쪽 +X를 바라봄)
-          lights.EW.push(this._createTrafficLight(cx - halfRoad - 1.2, cz - halfRoad - 1.0, Math.PI / 2));
+          lights.NS.push(this._createTrafficLight(cx + halfRoad + 1.4, cz - halfRoad - 1.5, 0));
+          lights.NS.push(this._createTrafficLight(cx - halfRoad - 1.4, cz + halfRoad + 1.5, Math.PI));
+          lights.EW.push(this._createTrafficLight(cx + halfRoad + 1.5, cz + halfRoad + 1.4, -Math.PI / 2));
+          lights.EW.push(this._createTrafficLight(cx - halfRoad - 1.5, cz - halfRoad - 1.4, Math.PI / 2));
 
           // 보행자 2명 (남북 횡단보도 1명, 동서 횡단보도 1명)
-          const pedA = this._createPedestrian(cx, cz - halfRoad - 1.8, 'EW_WALK');
-          const pedB = this._createPedestrian(cx + halfRoad + 1.8, cz, 'NS_WALK');
+          const pedA = this._createPedestrian(cx, cz - halfRoad - 2.2, 'EW_WALK');
+          const pedB = this._createPedestrian(cx + halfRoad + 2.2, cz, 'NS_WALK');
           this.pedestrians.push(pedA, pedB);
 
           const intersection = {
@@ -361,26 +354,26 @@
         group.add(pole);
       }
 
-      // 차도 위로 뻗은 수평 암 + 실시간 색상 변경 3색 신호등 헤드
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.16, 0.16), poleMat);
-      arm.position.set(-2.1, 5.35, 0);
+      // 넓은 24m 대로 편도 중앙 상공까지 뻗은 수평 암 + 3색 신호등 헤드
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.2, 0.2), poleMat);
+      arm.position.set(-3.7, 5.8, 0);
       group.add(arm);
 
-      const housing = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.88, 0.42), housingMat);
-      housing.position.set(-3.1, 5.35, 0);
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.06, 0.48), housingMat);
+      housing.position.set(-5.6, 5.8, 0);
       group.add(housing);
 
-      const lampGeo = new THREE.CircleGeometry(0.27, 12);
+      const lampGeo = new THREE.CircleGeometry(0.34, 14);
       const redLamp = new THREE.Mesh(lampGeo, this.shared.lampOffMat);
-      redLamp.position.set(-3.82, 5.35, 0.23);
+      redLamp.position.set(-6.5, 5.8, 0.26);
       group.add(redLamp);
 
       const yellowLamp = new THREE.Mesh(lampGeo, this.shared.lampOffMat);
-      yellowLamp.position.set(-3.1, 5.35, 0.23);
+      yellowLamp.position.set(-5.6, 5.8, 0.26);
       group.add(yellowLamp);
 
       const greenLamp = new THREE.Mesh(lampGeo, this.shared.lampOffMat);
-      greenLamp.position.set(-2.38, 5.35, 0.23);
+      greenLamp.position.set(-4.7, 5.8, 0.26);
       group.add(greenLamp);
 
       group.position.set(x, 0, z);
@@ -483,14 +476,14 @@
           curbTrim.position.set(cx, curbH * 0.23, cz);
           this.scene.add(curbTrim);
 
-          // 인도 가장자리 가로수 & 가로등 배치 (내부 블록 기준)
-          const inset = 2.1;
-          if (w > 24 && d > 24) {
+          // 인도 가장자리 가로수 & 가로등 배치 (차도 시야를 가리지 않도록 충분한 간격 유지)
+          const inset = 3.5;
+          if (w > 34 && d > 34) {
             const treePositions = [
-              [x0 + inset, cz - 11],
-              [x1 - inset, cz + 11],
-              [cx - 11, z0 + inset],
-              [cx + 11, z1 - inset]
+              [x0 + inset, cz - 14],
+              [x1 - inset, cz + 14],
+              [cx - 14, z0 + inset],
+              [cx + 14, z1 - inset]
             ];
             treePositions.forEach(([tx, tz], tIdx) => {
               const tKey = treeKeys[(bxIdx + bzIdx + tIdx) % treeKeys.length];
@@ -515,10 +508,10 @@
             // 가로등 (인도에서 차도 방향으로 +Z 팔이 뻗도록 회전 배치)
             if (hasCustomLamp) {
               const lampSpecs = [
-                { x: x0 + 1.3, z: cz + 10, rotY: -Math.PI / 2 },
-                { x: x1 - 1.3, z: cz - 10, rotY: Math.PI / 2 },
-                { x: cx + 10, z: z0 + 1.3, rotY: Math.PI },
-                { x: cx - 10, z: z1 - 1.3, rotY: 0 }
+                { x: x0 + 1.8, z: cz + 14, rotY: -Math.PI / 2 },
+                { x: x1 - 1.8, z: cz - 14, rotY: Math.PI / 2 },
+                { x: cx + 14, z: z0 + 1.8, rotY: Math.PI },
+                { x: cx - 14, z: z1 - 1.8, rotY: 0 }
               ];
               lampSpecs.forEach((ls) => {
                 const lamp = assets.cloneModel('street_lamp');
@@ -687,7 +680,7 @@
       this.aiCars.forEach((ai) => this.scene.remove(ai.mesh));
       this.aiCars = [];
 
-      const laneOffset = this.cfg.LANE_WIDTH * 1.0; // 우측 바깥 차선 중심 근사
+      const laneOffset = this.cfg.LANE_WIDTH * 1.45; // 넓은 우측 2차선 중앙
       const spawnConfigs = [
         { ix: 0, iz: 1, dirIdx: 1 },
         { ix: 2, iz: 0, dirIdx: 2 },
@@ -737,8 +730,8 @@
         // 우측 통행 차선 오프셋 계산: rightVec = (-dz, dx)
         const rx = -dir.dz;
         const rz = dir.dx;
-        const startX = this.gridCoords[sc.ix] + rx * laneOffset + dir.dx * 16;
-        const startZ = this.gridCoords[sc.iz] + rz * laneOffset + dir.dz * 16;
+        const startX = this.gridCoords[sc.ix] + rx * laneOffset + dir.dx * 22;
+        const startZ = this.gridCoords[sc.iz] + rz * laneOffset + dir.dz * 22;
 
         car.position.set(startX, 0, startZ);
         car.rotation.y = dir.yaw;
@@ -756,9 +749,9 @@
     }
 
     _resetPlayerPose() {
-      // 격자 (1, 2) 남쪽 도로에서 북쪽(-Z) 사거리 (1, 1)를 향해 우측 차선에 배치
-      this.carX = this.gridCoords[1] + this.cfg.LANE_WIDTH * 0.9;
-      this.carZ = this.gridCoords[2] - 18;
+      // 격자 (1, 2) 남쪽 도로에서 북쪽(-Z) 사거리 (1, 1)를 향해 넓은 우측 1차선 중앙에 배치
+      this.carX = this.gridCoords[1] + this.cfg.LANE_WIDTH * 0.55;
+      this.carZ = this.gridCoords[2] - 28;
       this.carYaw = 0; // 북쪽(-Z)
       this.speed = 0;
       this.currentWheelAngle = 0;
@@ -767,8 +760,8 @@
       this.playerCar.position.set(this.carX, 0, this.carZ);
       this.playerCar.rotation.set(0, this.carYaw, 0);
 
-      this.camera.position.set(this.carX, 4.6, this.carZ + 9.2);
-      this.camLookTarget.set(this.carX, 1.4, this.carZ - 14);
+      this.camera.position.set(this.carX, 4.9, this.carZ + 9.8);
+      this.camLookTarget.set(this.carX, 1.5, this.carZ - 18);
       this.camera.lookAt(this.camLookTarget);
 
       this._assignNextMission(1, 1, 0);
@@ -1043,7 +1036,8 @@
     }
 
     _updateAiCars(dt) {
-      const laneOffset = this.cfg.LANE_WIDTH * 1.0;
+      const halfRoad = this.cfg.ROAD_WIDTH / 2;
+      const laneOffset = this.cfg.LANE_WIDTH * 1.45;
 
       for (let i = 0; i < this.aiCars.length; i += 1) {
         const ai = this.aiCars[i];
@@ -1059,7 +1053,7 @@
           const forwardDist = toX * dir.dx + toZ * dir.dz;
           const lateralDist = Math.abs(toX * (-dir.dz) + toZ * dir.dx);
 
-          if (lateralDist < 6.0 && forwardDist > 10.5 && forwardDist < 18.0) {
+          if (lateralDist < halfRoad - 0.5 && forwardDist > halfRoad + 3.5 && forwardDist < halfRoad + 12.0) {
             const sig = dir.axis === 'NS' ? inter.nsSignal : inter.ewSignal;
             if (sig !== 'GREEN') {
               mustStop = true;
@@ -1174,6 +1168,7 @@
     }
 
     _checkTrafficRulesAndMission() {
+      const halfRoad = this.cfg.ROAD_WIDTH / 2;
       const fwdX = -Math.sin(this.carYaw);
       const fwdZ = -Math.cos(this.carYaw);
       const headingDir = this._getDominantDirection(fwdX, fwdZ);
@@ -1188,19 +1183,19 @@
         const mySignal = headingDir.axis === 'NS' ? inter.nsSignal : inter.ewSignal;
 
         // 사거리에서 멀어지면 기록 초기화
-        if (dist > 28) {
+        if (dist > halfRoad + 26) {
           this.stoppedIntersections.delete(inter.id);
           this.violatedIntersections.delete(inter.id);
           this.enteredGreenIntersections.delete(inter.id);
           continue;
         }
 
-        // 1. 적색 신호 정지선 안전 정차 보너스 (정지선 부근 9.5~18m, 속도 0.5m/s 이하)
+        // 1. 적색 신호 정지선 안전 정차 보너스
         if (
           mySignal === 'RED' &&
-          lateralDist < 7.2 &&
-          forwardDist >= 9.0 &&
-          forwardDist <= 18.5 &&
+          lateralDist < halfRoad + 0.5 &&
+          forwardDist >= halfRoad + 2.0 &&
+          forwardDist <= halfRoad + 13.0 &&
           Math.abs(this.speed) < 0.5 &&
           !this.stoppedIntersections.has(inter.id)
         ) {
@@ -1212,13 +1207,13 @@
         }
 
         // 2. 녹색/황색일 때 정상 진입 기록
-        if (dist < 8.5 && (mySignal === 'GREEN' || mySignal === 'YELLOW')) {
+        if (dist < halfRoad + 1.5 && (mySignal === 'GREEN' || mySignal === 'YELLOW')) {
           this.enteredGreenIntersections.add(inter.id);
         }
 
-        // 3. 적색 신호 위반 판정 (녹색 진입 기록 없이 사거리 중심 6.2m 이내 진입)
+        // 3. 적색 신호 위반 판정
         if (
-          dist < 6.2 &&
+          dist < halfRoad - 1.5 &&
           mySignal === 'RED' &&
           this.speed > 1.2 &&
           !this.enteredGreenIntersections.has(inter.id) &&
@@ -1237,26 +1232,24 @@
         const mInter = this.navMission.intersection;
         const mDist = Math.hypot(mInter.x - this.carX, mInter.z - this.carZ);
 
-        if (mDist < 9.0) {
+        if (mDist < halfRoad + 2.0) {
           this.navMission.enteredBox = true;
         }
 
-        if (this.navMission.enteredBox && mDist >= 11.5) {
+        if (this.navMission.enteredBox && mDist >= halfRoad + 5.5) {
           const exitDir = DIRECTIONS[this.navMission.exitDirIdx];
           const fromInterX = this.carX - mInter.x;
           const fromInterZ = this.carZ - mInter.z;
           const alongExit = fromInterX * exitDir.dx + fromInterZ * exitDir.dz;
           const yawDiff = Math.abs(normalizeAngle(this.carYaw - exitDir.yaw));
 
-          if (alongExit > 9.5 && yawDiff < 0.72) {
-            // 지시된 방향 회전/통과 성공!
+          if (alongExit > halfRoad + 3.5 && yawDiff < 0.72) {
             this.score += this.cfg.TURN_BONUS;
             if (typeof this.callbacks.onMissionComplete === 'function') {
               this.callbacks.onMissionComplete(this.navMission.label, this.cfg.TURN_BONUS);
             }
             this._assignNextMission(this.navMission.nextIx, this.navMission.nextIz, this.navMission.exitDirIdx);
-          } else if (mDist > 22) {
-            // 다른 길로 진입한 경우 현재 주행 방향 기준으로 네비게이션 자동 재탐색
+          } else if (mDist > halfRoad + 22) {
             const newDirIdx = this._getDominantDirectionIndex(fwdX, fwdZ);
             const nd = DIRECTIONS[newDirIdx];
             const nextIx = Math.max(0, Math.min(this.cfg.GRID_COUNT - 1, this._nearestIndex(this.carX) + nd.dx));
@@ -1328,10 +1321,10 @@
       const fwdX = -Math.sin(this.carYaw);
       const fwdZ = -Math.cos(this.carYaw);
 
-      const camDist = 9.0 + (Math.abs(this.speed) / this.cfg.MAX_SPEED) * 1.4;
+      const camDist = 9.8 + (Math.abs(this.speed) / this.cfg.MAX_SPEED) * 1.5;
       const desiredX = this.carX - fwdX * camDist;
       const desiredZ = this.carZ - fwdZ * camDist;
-      const desiredY = 4.6;
+      const desiredY = 4.9;
 
       let shakeX = 0;
       let shakeY = 0;
@@ -1347,15 +1340,16 @@
       this.camera.position.y += (desiredY - this.camera.position.y) * smooth + shakeY;
       this.camera.position.z += (desiredZ - this.camera.position.z) * smooth;
 
-      const lookX = this.carX + fwdX * 15;
-      const lookZ = this.carZ + fwdZ * 15;
+      const lookX = this.carX + fwdX * 18;
+      const lookZ = this.carZ + fwdZ * 18;
       this.camLookTarget.x += (lookX - this.camLookTarget.x) * Math.min(1, 9.0 * dt);
-      this.camLookTarget.y = 1.45;
+      this.camLookTarget.y = 1.5;
       this.camLookTarget.z += (lookZ - this.camLookTarget.z) * Math.min(1, 9.0 * dt);
       this.camera.lookAt(this.camLookTarget);
     }
 
     _getUpcomingSignalInfo() {
+      const halfRoad = this.cfg.ROAD_WIDTH / 2;
       const fwdX = -Math.sin(this.carYaw);
       const fwdZ = -Math.cos(this.carYaw);
       const headingDir = this._getDominantDirection(fwdX, fwdZ);
@@ -1370,11 +1364,11 @@
         const forwardDist = toX * headingDir.dx + toZ * headingDir.dz;
         const lateralDist = Math.abs(toX * (-headingDir.dz) + toZ * headingDir.dx);
 
-        if (lateralDist < 9.5 && forwardDist > 3 && forwardDist < 58 && forwardDist < minDist) {
+        if (lateralDist < halfRoad + 2.0 && forwardDist > 5 && forwardDist < 80 && forwardDist < minDist) {
           minDist = forwardDist;
           nearest = {
             signal: headingDir.axis === 'NS' ? inter.nsSignal : inter.ewSignal,
-            distance: Math.max(0, Math.round(forwardDist - 11))
+            distance: Math.max(0, Math.round(forwardDist - (halfRoad + 4.8)))
           };
         }
       }
@@ -1399,7 +1393,7 @@
       let navText = '안전 운전하세요';
       let navIcon = '🧭';
       if (this.navMission) {
-        const distM = Math.max(0, Math.round(this._distToMission() - 8));
+        const distM = Math.max(0, Math.round(this._distToMission() - this.cfg.ROAD_WIDTH / 2));
         navIcon = this.navMission.icon;
         navText = distM <= 5
           ? `사거리에서 ${this.navMission.label}`
