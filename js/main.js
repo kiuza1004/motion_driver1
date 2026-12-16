@@ -42,7 +42,11 @@
       cameraErrorBox: document.getElementById('camera-error-box'),
 
       courseModeSelect: document.getElementById('select-course-mode'),
-      inputModeSelect: document.getElementById('select-input-mode'),
+      handModeSelect: document.getElementById('select-hand-mode'),
+      accelModeGroup: document.getElementById('accel-mode-group'),
+      accelModeSelect: document.getElementById('select-accel-mode'),
+      guideSteer: document.getElementById('guide-steer'),
+      guidePedal: document.getElementById('guide-pedal'),
       sensitivityRange: document.getElementById('range-sensitivity'),
       sensitivityValue: document.getElementById('sensitivity-value'),
 
@@ -242,8 +246,29 @@
       if (e.code === 'KeyR') keys.reverse = false;
     });
 
+    function syncHandModeUi() {
+      const handMode = dom.handModeSelect.value;
+      const isKeyboard = handMode === 'keyboard';
+      dom.accelModeGroup.classList.toggle('hidden', isKeyboard);
+
+      if (handMode === 'one_hand') {
+        dom.guideSteer.innerHTML = '<strong>한손 조향:</strong> 한 손을 화면 중앙 기준 좌/우로 이동해 정밀 조향';
+        dom.guidePedal.innerHTML = '<strong>가속/정차:</strong> 한 손 주먹 쥐기(출발·가속) · 손바닥 펴기(브레이크·0km/h 정차)';
+      } else if (handMode === 'two_hand') {
+        dom.guideSteer.innerHTML = '<strong>양손 조향:</strong> 양손으로 가상 핸들을 잡듯 좌우로 기울이기';
+        dom.guidePedal.innerHTML = '<strong>가속/정차:</strong> 주먹 쥐기(출발·가속) · 양손 펴기(브레이크·0km/h 완전 정차)';
+      } else {
+        dom.guideSteer.innerHTML = '<strong>키보드 조향:</strong> A/D 또는 ←/→ 방향키로 좌우 조향';
+        dom.guidePedal.innerHTML = '<strong>가속/정차:</strong> W/↑(가속) · S/↓(브레이크·0km/h 정차) · R(후진)';
+      }
+    }
+
+    syncHandModeUi();
+    dom.handModeSelect.addEventListener('change', syncHandModeUi);
+
     function getCombinedInput(dt) {
-      const mode = dom.inputModeSelect.value;
+      const handMode = dom.handModeSelect.value;
+      const accelMode = dom.accelModeSelect.value;
       const kbActive = keys.left || keys.right || keys.up || keys.down || keys.reverse;
 
       const targetKbSteer = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
@@ -255,7 +280,7 @@
         if (Math.abs(keyboardSteer) < 0.01) keyboardSteer = 0;
       }
 
-      if (mode === 'keyboard' || kbActive) {
+      if (handMode === 'keyboard' || kbActive) {
         return {
           steer: keyboardSteer,
           steerDeg: keyboardSteer * 75,
@@ -273,7 +298,7 @@
         throttle: mState.throttle,
         brake: mState.brake,
         reverse: false,
-        autoAccel: mode === 'motion_auto'
+        autoAccel: accelMode === 'motion_auto'
       };
     }
 
@@ -335,11 +360,13 @@
       const courseType = dom.courseModeSelect.value;
       if (!initCourseEngine(courseType)) return;
 
-      const mode = dom.inputModeSelect.value;
-      motion.setControlMode(mode);
+      const handMode = dom.handModeSelect.value;
+      const accelMode = dom.accelModeSelect.value;
+      motion.setHandMode(handMode);
+      motion.setControlMode(accelMode);
       motion.setSensitivity(Number(dom.sensitivityRange.value));
 
-      if (mode !== 'keyboard') {
+      if (handMode !== 'keyboard') {
         dom.btnStart.disabled = true;
         dom.btnStart.textContent = '웹캠 준비 중...';
         try {

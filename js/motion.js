@@ -14,9 +14,9 @@
 
   /**
    * 웹캠 + MediaPipe Hands 기반 모션캡쳐 컨트롤러
-   * - 양손 손바닥 중심을 이은 직선의 기울기로 조향각 계산
-   * - 손바닥 크기 대비 손끝 거리 비율(스케일 불변)로 주먹/펼침 제스처 판정
-   * - EMA 필터 + 데드존으로 미세 떨림 제거
+   * - 양손 운전 모드: 양손 손바닥 중심을 이은 직선의 기울기로 조향각 계산
+   * - 한손 운전 모드: 한 손 손바닥 중심의 화면 좌/우 위치로 조향각 계산
+   * - 공통: 손바닥 크기 대비 손끝 거리 비율(스케일 불변)로 주먹/펼침 제스처 판정 + EMA 필터
    */
   class MotionController {
     constructor(videoEl, canvasEl, callbacks) {
@@ -34,6 +34,7 @@
       this.rafId = null;
 
       this.sensitivity = 1.0;
+      this.handMode = 'two_hand';       // 'two_hand' | 'one_hand'
       this.controlMode = 'motion_grip'; // 'motion_grip' | 'motion_auto'
 
       this.state = {
@@ -51,6 +52,19 @@
       this.sensitivity = Math.max(0.5, Math.min(2.0, Number(value) || 1.0));
     }
 
+    setHandMode(mode) {
+      this.handMode = mode === 'one_hand' ? 'one_hand' : 'two_hand';
+      if (this.hands) {
+        this.hands.setOptions({
+          maxNumHands: this.handMode === 'one_hand' ? 1 : 2
+        });
+      }
+      this.state.gestureText =
+        this.handMode === 'one_hand'
+          ? '한 손을 카메라 앞에 들어주세요'
+          : '양손을 카메라 앞에 들어주세요';
+    }
+
     setControlMode(mode) {
       this.controlMode = mode;
     }
@@ -58,9 +72,10 @@
     getState() {
       const now = performance.now();
       const elapsed = now - this.state.lastValidTime;
+      const requiredHands = this.handMode === 'one_hand' ? 1 : 2;
 
-      // 양손이 시야에서 잠시 벗어나면 유예 시간 후 서서히 중립 복귀
-      if (this.state.handsDetected < 2 && elapsed > this.config.LOST_HAND_GRACE_MS) {
+      // 필요한 손이 시야에서 벗어나면 유예 시간 후 서서히 중립 복귀
+      if (this.state.handsDetected < requiredHands && elapsed > this.config.LOST_HAND_GRACE_MS) {
         this.state.steer *= 0.88;
         this.state.steerDeg *= 0.88;
         if (Math.abs(this.state.steer) < 0.01) {
@@ -117,17 +132,21 @@
         });
 
         this.hands.setOptions({
-          maxNumHands: 2,
+          maxNumHands: this.handMode === 'one_hand' ? 1 : 2,
           modelComplexity: 0,
           minDetectionConfidence: 0.6,
           minTrackingConfidence: 0.55
         });
 
         this.hands.onResults((results) => this._onResults(results));
+      } else {
+        this.hands.setOptions({
+          maxNumHands: this.handMode === 'one_hand' ? 1 : 2
+        });
       }
 
       this.isRunning = true;
-      this._notifyStatus('online', '모션캡쳐 활성');
+      this._notifyStatus('online', this.handMode === 'one_hand' ? '한손 모션캡쳐 활성' : '양손 모션캡쳐 활성');
       this._scheduleNextFrame();
     }
 
@@ -189,17 +208,27 @@
       const handsData = landmarksList.map((lm) => this._analyzeSingleHand(lm));
       handsData.sort((a, b) => a.centerX - b.centerX);
 
-      if (handsData.length >= 2) {
-        const leftHand = handsData[0];
-        const rightHand = handsData[handsData.length - 1];
-        this._updateControlsFromTwoHands(leftHand, rightHand);
-        this._notifyStatus('online', '양손 인식 완료');
-      } else if (handsData.length === 1) {
-        this.state.gestureText = '한 손만 인식됨 · 양손을 보여주세요';
-        this._notifyStatus('warning', '한 손만 인식됨');
+      if (this.handMode === 'one_hand') {
+        if (handsData.length >= 1) {
+          this._updateControlsFromOneHand(handsData[0]);
+          this._notifyStatus('online', '한손 인식 완료');
+        } else {
+          this.state.gestureText = '한 손을 카메라 앞에 들어주세요';
+          this._notifyStatus('warning', '손 탐색 중...');
+        }
       } else {
-        this.state.gestureText = '양손을 카메라 앞에 들어주세요';
-        this._notifyStatus('warning', '손 탐색 중...');
+        if (handsData.length >= 2) {
+          const leftHand = handsData[0];
+          const rightHand = handsData[handsData.length - 1];
+          this._updateControlsFromTwoHands(leftHand, rightHand);
+          this._notifyStatus('online', '양손 인식 완료');
+        } else if (handsData.length === 1) {
+          this.state.gestureText = '한 손만 인식됨 · 양손을 보여주세요';
+          this._notifyStatus('warning', '한 손만 인식됨');
+        } else {
+          this.state.gestureText = '양손을 카메라 앞에 들어주세요';
+          this._notifyStatus('warning', '손 탐색 중...');
+        }
       }
 
       this._drawPreview(results.image, handsData);
@@ -246,6 +275,55 @@
       };
     }
 
+    _updateControlsFromOneHand(hand) {
+      // 거울 화면 중앙(0.5) 기준 좌/우 이동 오프셋으로 조향 (주먹을 쥐어도 안정적)
+      const rawOffset = hand.centerX - 0.5;
+      const deadzone = this.config.ONE_HAND_DEADZONE;
+
+      let effectiveOffset = 0;
+      if (Math.abs(rawOffset) > deadzone) {
+        effectiveOffset = rawOffset - Math.sign(rawOffset) * deadzone;
+      }
+
+      const maxOffset = this.config.ONE_HAND_MAX_OFFSET / this.sensitivity;
+      const targetSteer = Math.max(-1, Math.min(1, effectiveOffset / maxOffset));
+      const targetSteerDeg = Math.max(-90, Math.min(90, targetSteer * 75));
+
+      const alpha = this.config.EMA_ALPHA;
+      this.state.steer = this.state.steer + (targetSteer - this.state.steer) * alpha;
+      this.state.steerDeg = this.state.steerDeg + (targetSteerDeg - this.state.steerDeg) * alpha;
+      this.state.lastValidTime = performance.now();
+
+      const isOpen = hand.pose === 'OPEN';
+      const isFist = hand.pose === 'FIST';
+
+      if (this.controlMode === 'motion_auto') {
+        if (isOpen) {
+          this.state.throttle = 0;
+          this.state.brake = 1;
+          this.state.gestureText = '한손 브레이크 · 정차 (손 펼침)';
+        } else {
+          this.state.throttle = 1;
+          this.state.brake = 0;
+          this.state.gestureText = '한손 자동 주행 (좌우 이동=조향)';
+        }
+      } else {
+        if (isOpen) {
+          this.state.throttle = 0;
+          this.state.brake = 1;
+          this.state.gestureText = '한손 브레이크 · 정차 (손 펼침)';
+        } else if (isFist) {
+          this.state.throttle = 1;
+          this.state.brake = 0;
+          this.state.gestureText = '한손 가속 (주먹 쥐고 좌우 조향)';
+        } else {
+          this.state.throttle = 0;
+          this.state.brake = 0;
+          this.state.gestureText = '한손 탄력 주행 (주먹=가속 / 펼침=정차)';
+        }
+      }
+    }
+
     _updateControlsFromTwoHands(leftHand, rightHand) {
       const dx = Math.max(0.02, rightHand.centerX - leftHand.centerX);
       const dy = rightHand.centerY - leftHand.centerY;
@@ -276,25 +354,25 @@
         if (bothOpen) {
           this.state.throttle = 0;
           this.state.brake = 1;
-          this.state.gestureText = '브레이크 (양손 펼침)';
+          this.state.gestureText = '양손 브레이크 · 정차 (양손 펼침)';
         } else {
           this.state.throttle = 1;
           this.state.brake = 0;
-          this.state.gestureText = '자동 가속 주행 중';
+          this.state.gestureText = '양손 자동 주행 중';
         }
       } else {
         if (bothOpen) {
           this.state.throttle = 0;
           this.state.brake = 1;
-          this.state.gestureText = '브레이크 (양손 펼침)';
+          this.state.gestureText = '양손 브레이크 · 정차 (양손 펼침)';
         } else if (anyFist) {
           this.state.throttle = 1;
           this.state.brake = 0;
-          this.state.gestureText = '가속 중 (핸들 쥐기)';
+          this.state.gestureText = '양손 가속 중 (핸들 쥐기)';
         } else {
           this.state.throttle = 0;
           this.state.brake = 0;
-          this.state.gestureText = '탄력 주행 (주먹=가속 / 펼침=정지)';
+          this.state.gestureText = '양손 탄력 주행 (주먹=가속 / 펼침=정차)';
         }
       }
     }
@@ -319,8 +397,46 @@
       ctx.fillStyle = 'rgba(2, 6, 23, 0.28)';
       ctx.fillRect(0, 0, w, h);
 
-      // 양손을 잇는 가상 핸들 바 그리기
-      if (handsData.length >= 2) {
+      const barColor =
+        this.state.brake > 0 ? '#f43f5e' : this.state.throttle > 0 ? '#22c55e' : '#38bdf8';
+
+      if (this.handMode === 'one_hand') {
+        // 한손 운전 모드: 중앙 직진 기준선 & 데드존 가이드 표시
+        const centerPx = w * 0.5;
+        const dzPx = this.config.ONE_HAND_DEADZONE * w;
+
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
+        ctx.fillRect(centerPx - dzPx, 0, dzPx * 2, h);
+
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+        ctx.setLineDash([5, 4]);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(centerPx, 0);
+        ctx.lineTo(centerPx, h);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (handsData.length >= 1) {
+          const hand = handsData[0];
+          const hx = hand.centerX * w;
+          const hy = hand.centerY * h;
+
+          // 중앙에서 현재 손 위치까지 수평 조향 바
+          ctx.strokeStyle = barColor;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(centerPx, hy);
+          ctx.lineTo(hx, hy);
+          ctx.stroke();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(centerPx, hy, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (handsData.length >= 2) {
+        // 양손 운전 모드: 양손을 잇는 가상 핸들 바 그리기
         const left = handsData[0];
         const right = handsData[handsData.length - 1];
         const lx = left.centerX * w;
@@ -328,14 +444,13 @@
         const rx = right.centerX * w;
         const ry = right.centerY * h;
 
-        ctx.strokeStyle = this.state.brake > 0 ? '#f43f5e' : this.state.throttle > 0 ? '#22c55e' : '#38bdf8';
+        ctx.strokeStyle = barColor;
         ctx.lineWidth = 4;
         ctx.beginPath();
         ctx.moveTo(lx, ly);
         ctx.lineTo(rx, ry);
         ctx.stroke();
 
-        // 핸들 중심점
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
         ctx.arc((lx + rx) * 0.5, (ly + ry) * 0.5, 5, 0, Math.PI * 2);

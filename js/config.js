@@ -35,12 +35,14 @@
 
     // 모션캡쳐 신호 처리 파라미터
     MOTION: {
-      MAX_STEER_DEG: 38,       // 최대 조향 각도(도)
-      DEADZONE_DEG: 4.5,       // 손 떨림 무시 데드존(도)
-      EMA_ALPHA: 0.28,         // 지수이동평균 평활화 계수 (0~1)
-      GRIP_FIST_RATIO: 1.38,   // 주먹 판정 임계 비율
-      GRIP_OPEN_RATIO: 1.62,   // 손바닥 펼침 판정 임계 비율
-      LOST_HAND_GRACE_MS: 450, // 손 이탈 시 감속 전 유예 시간(ms)
+      MAX_STEER_DEG: 38,        // 양손 모드 최대 조향 각도(도)
+      DEADZONE_DEG: 4.5,        // 양손 모드 손 떨림 무시 데드존(도)
+      ONE_HAND_MAX_OFFSET: 0.28,// 한손 모드 화면 중앙 기준 최대 좌우 이동 비율
+      ONE_HAND_DEADZONE: 0.038, // 한손 모드 중앙 직진 데드존 비율
+      EMA_ALPHA: 0.28,          // 지수이동평균 평활화 계수 (0~1)
+      GRIP_FIST_RATIO: 1.38,    // 주먹 판정 임계 비율
+      GRIP_OPEN_RATIO: 1.62,    // 손바닥 펼침 판정 임계 비율
+      LOST_HAND_GRACE_MS: 450,  // 손 이탈 시 감속 전 유예 시간(ms)
       CAMERA_WIDTH: 320,
       CAMERA_HEIGHT: 240
     },

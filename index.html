@@ -120,11 +120,18 @@
           </select>
         </div>
         <div class="setting-group">
-          <label for="select-input-mode">조작 방식</label>
-          <select id="select-input-mode">
-            <option value="motion_grip" selected>모션캡쳐 (주먹=가속 / 손펴기=브레이크·정차)</option>
-            <option value="motion_auto">모션캡쳐 (자동 서행 / 손펴기=브레이크·정차)</option>
+          <label for="select-hand-mode">운전 모드</label>
+          <select id="select-hand-mode">
+            <option value="two_hand" selected>양손 운전 모드 (양손 가상 핸들 기울기)</option>
+            <option value="one_hand">한손 운전 모드 (한 손 좌/우 이동 조향)</option>
             <option value="keyboard">키보드 모드 (WASD / 방향키 / R=후진)</option>
+          </select>
+        </div>
+        <div id="accel-mode-group" class="setting-group">
+          <label for="select-accel-mode">가속 / 정차 방식</label>
+          <select id="select-accel-mode">
+            <option value="motion_grip" selected>수동 제어 (주먹=가속 / 손펴기=브레이크·정차)</option>
+            <option value="motion_auto">자동 서행 (손펴기=브레이크·정차)</option>
           </select>
         </div>
         <div class="setting-group">
@@ -133,9 +140,9 @@
         </div>
       </div>
 
-      <div class="guide-box">
-        <div><strong>조향:</strong> 양손 가상 핸들 기울기 (도심 모드에서 정밀 90° 좌/우회전 지원)</div>
-        <div><strong>가속/정차:</strong> 주먹 쥐기(출발·가속) · 양손 펴기(브레이크·0km/h 완전 정차)</div>
+      <div id="guide-box" class="guide-box">
+        <div id="guide-steer"><strong>양손 조향:</strong> 양손으로 가상 핸들을 잡듯 좌우로 기울이기</div>
+        <div id="guide-pedal"><strong>가속/정차:</strong> 주먹 쥐기(출발·가속) · 양손 펴기(브레이크·0km/h 완전 정차)</div>
         <div><strong>사거리 규칙:</strong> 적색 신호 시 정지선 앞 정차 후 녹색 신호에 좌/우회전</div>
         <div><strong>비상/후진:</strong> 주행 중 방향키(←/→/↑/↓) 및 <code>R</code> 키(후진) 즉시 사용 가능</div>
       </div>
