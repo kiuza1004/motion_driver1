@@ -1,0 +1,1476 @@
+(function (global) {
+  'use strict';
+
+  const BUILDING_PALETTE = [
+    0xdbeafe, 0xfef3c7, 0xe2e8f0, 0xfce7f3, 0xdcfce7, 0xe0e7ff, 0xfde68a, 0xcbd5e1
+  ];
+  const AI_CAR_COLORS = [0xef4444, 0xf59e0b, 0x10b981, 0x6366f1, 0xec4899, 0x475569];
+
+  // 4방향 단위 벡터 및 yaw 정의 (Three.js: yaw=0은 -Z 북쪽, +yaw는 좌회전, -yaw는 우회전)
+  const DIRECTIONS = [
+    { name: 'N', dx: 0, dz: -1, yaw: 0, axis: 'NS' },
+    { name: 'E', dx: 1, dz: 0, yaw: -Math.PI / 2, axis: 'EW' },
+    { name: 'S', dx: 0, dz: 1, yaw: Math.PI, axis: 'NS' },
+    { name: 'W', dx: -1, dz: 0, yaw: Math.PI / 2, axis: 'EW' }
+  ];
+
+  function normalizeAngle(rad) {
+    let a = rad;
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a < -Math.PI) a += Math.PI * 2;
+    return a;
+  }
+
+  /**
+   * 3D 일반 도심 사거리 정밀 주행 엔진
+   * - 인도(연석/보도블록), 횡단보도, 4방향 신호등, 보행자, 신호 준수 AI 차량
+   * - 0 km/h 완전 정차, 앞바퀴 조향(Bicycle) 물리, 좌회전/우회전 네비게이션 및 미니맵
+   */
+  class CityDrivingGame {
+    constructor(containerEl, minimapCanvasEl, callbacks) {
+      this.container = containerEl;
+      this.minimapCanvas = minimapCanvasEl;
+      this.minimapCtx = minimapCanvasEl ? minimapCanvasEl.getContext('2d') : null;
+      this.callbacks = callbacks || {};
+      this.cfg = global.GAME_CONFIG.CITY;
+
+      this.scene = null;
+      this.camera = null;
+      this.renderer = null;
+
+      this.gridCoords = [];
+      this.intersections = [];
+      this.pedestrians = [];
+      this.aiCars = [];
+      this.shared = {};
+
+      this.playerCar = null;
+      this.frontWheelPivots = [];
+      this.brakeLightMat = null;
+      this.leftBlinkerMat = null;
+      this.rightBlinkerMat = null;
+      this.navBeacon = null;
+
+      // 카메라 스무딩용 상태
+      this.camLookTarget = null;
+
+      // 런타임 상태
+      this.state = 'MENU';
+      this.simTime = 0;
+      this.carX = 0;
+      this.carZ = 0;
+      this.carYaw = 0;
+      this.speed = 0;
+      this.currentWheelAngle = 0;
+      this.score = 0;
+      this.distance = 0;
+      this.lives = this.cfg.INITIAL_LIVES;
+      this.bestScore = this._loadBestScore();
+
+      this.invulnerableTimer = 0;
+      this.curbCooldown = 0;
+      this.signalCooldown = 0;
+      this.shakeTimer = 0;
+
+      // 사거리 미션/신호 판정 상태
+      this.navMission = null;
+      this.stoppedIntersections = new Set();
+      this.violatedIntersections = new Set();
+      this.enteredGreenIntersections = new Set();
+
+      this._initGridCoords();
+      this._initThree();
+      this._buildCityWorld();
+      this._buildPlayerCar();
+      this._buildNavBeacon();
+      this._spawnAiCars();
+      this._resetPlayerPose();
+
+      this._onResize = this._handleResize.bind(this);
+      global.addEventListener('resize', this._onResize);
+    }
+
+    _initGridCoords() {
+      const n = this.cfg.GRID_COUNT;
+      const spacing = this.cfg.BLOCK_SIZE;
+      const offset = ((n - 1) / 2) * spacing;
+      this.gridCoords = [];
+      for (let i = 0; i < n; i += 1) {
+        this.gridCoords.push(i * spacing - offset);
+      }
+      this.minCoord = this.gridCoords[0];
+      this.maxCoord = this.gridCoords[n - 1];
+      this.worldBound = this.maxCoord + 15;
+    }
+
+    _initThree() {
+      if (typeof global.THREE === 'undefined') {
+        throw new Error('Three.js 라이브러리를 불러오지 못했습니다.');
+      }
+      const THREE = global.THREE;
+
+      this.scene = new THREE.Scene();
+      // 밝은 주간 도심 하늘색 (신호등/노면/인도 시인성 최적화)
+      this.scene.background = new THREE.Color(0x93c5fd);
+      this.scene.fog = new THREE.Fog(0xbfdbfe, 85, 220);
+
+      const width = this.container.clientWidth || global.innerWidth;
+      const height = this.container.clientHeight || global.innerHeight;
+      this.camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 260);
+      this.camLookTarget = new THREE.Vector3(0, 1.4, -10);
+
+      this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      this.renderer.setSize(width, height);
+      this.renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 2));
+      this.container.innerHTML = '';
+      this.container.appendChild(this.renderer.domElement);
+
+      const hemiLight = new THREE.HemisphereLight(0xf0f9ff, 0x64748b, 0.95);
+      this.scene.add(hemiLight);
+
+      const sunLight = new THREE.DirectionalLight(0xfffbeb, 0.9);
+      sunLight.position.set(60, 110, 50);
+      this.scene.add(sunLight);
+
+      // 공유 지오메트리 및 재질
+      this.shared.wheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.3, 12);
+      this.shared.wheelGeo.rotateZ(Math.PI / 2);
+      this.shared.wheelMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
+      this.shared.glassMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+      this.shared.headlightMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+      this.shared.taillightMat = new THREE.MeshBasicMaterial({ color: 0xdc2626 });
+
+      // 신호등 공유 재질 (켜짐 / 꺼짐)
+      this.shared.lampOffMat = new THREE.MeshBasicMaterial({ color: 0x1f2937 });
+      this.shared.lampRedMat = new THREE.MeshBasicMaterial({ color: 0xff2a3c });
+      this.shared.lampYellowMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+      this.shared.lampGreenMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+    }
+
+    _buildCityWorld() {
+      const THREE = global.THREE;
+      const roadW = this.cfg.ROAD_WIDTH;
+      const halfRoad = roadW / 2;
+      const totalSpan = (this.maxCoord - this.minCoord) + 44;
+
+      // 1. 기본 지면
+      const baseGround = new THREE.Mesh(
+        new THREE.PlaneGeometry(totalSpan + 140, totalSpan + 140),
+        new THREE.MeshLambertMaterial({ color: 0x86efac })
+      );
+      baseGround.rotation.x = -Math.PI / 2;
+      baseGround.position.y = -0.06;
+      this.scene.add(baseGround);
+
+      // 2. 아스팔트 도로망 (가로/세로)
+      const asphaltMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+      const yellowLineMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+      const whiteLineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+
+      this.gridCoords.forEach((coord) => {
+        // 남북(NS) 도로
+        const nsRoad = new THREE.Mesh(new THREE.PlaneGeometry(roadW, totalSpan), asphaltMat);
+        nsRoad.rotation.x = -Math.PI / 2;
+        nsRoad.position.set(coord, 0.0, 0);
+        this.scene.add(nsRoad);
+
+        // 동서(EW) 도로
+        const ewRoad = new THREE.Mesh(new THREE.PlaneGeometry(totalSpan, roadW), asphaltMat);
+        ewRoad.rotation.x = -Math.PI / 2;
+        ewRoad.position.set(0, 0.005, coord);
+        this.scene.add(ewRoad);
+      });
+
+      // 3. 차선(중앙 황색 복선 + 백색 점선) 구간별 배치 (사거리 내부 제외)
+      const segLen = this.cfg.BLOCK_SIZE - roadW - 10;
+      const centerLineGeoZ = new THREE.PlaneGeometry(0.16, segLen);
+      const centerLineGeoX = new THREE.PlaneGeometry(segLen, 0.16);
+      const dashGeoZ = new THREE.PlaneGeometry(0.14, 3.0);
+      const dashGeoX = new THREE.PlaneGeometry(3.0, 0.14);
+
+      for (let i = 0; i < this.gridCoords.length; i += 1) {
+        const roadCoord = this.gridCoords[i];
+
+        for (let j = 0; j < this.gridCoords.length - 1; j += 1) {
+          const mid = (this.gridCoords[j] + this.gridCoords[j + 1]) / 2;
+
+          // NS 도로 중앙 황색 복선
+          [-0.16, 0.16].forEach((off) => {
+            const line = new THREE.Mesh(centerLineGeoZ, yellowLineMat);
+            line.rotation.x = -Math.PI / 2;
+            line.position.set(roadCoord + off, 0.02, mid);
+            this.scene.add(line);
+          });
+
+          // EW 도로 중앙 황색 복선
+          [-0.16, 0.16].forEach((off) => {
+            const line = new THREE.Mesh(centerLineGeoX, yellowLineMat);
+            line.rotation.x = -Math.PI / 2;
+            line.position.set(mid, 0.02, roadCoord + off);
+            this.scene.add(line);
+          });
+
+          // 편도 2차선 구분 점선
+          for (let d = -segLen / 2 + 3; d <= segLen / 2 - 3; d += 7) {
+            [-this.cfg.LANE_WIDTH, this.cfg.LANE_WIDTH].forEach((laneOff) => {
+              const dz = new THREE.Mesh(dashGeoZ, whiteLineMat);
+              dz.rotation.x = -Math.PI / 2;
+              dz.position.set(roadCoord + laneOff, 0.02, mid + d);
+              this.scene.add(dz);
+
+              const dx = new THREE.Mesh(dashGeoX, whiteLineMat);
+              dx.rotation.x = -Math.PI / 2;
+              dx.position.set(mid + d, 0.02, roadCoord + laneOff);
+              this.scene.add(dx);
+            });
+          }
+        }
+      }
+
+      // 4. 사거리(횡단보도, 정지선, 4방향 신호등, 보행자) 생성
+      this._buildIntersections(halfRoad, whiteLineMat);
+
+      // 5. 인도(경계석+보도블록), 가로수, 가로등, 도심 상가/건물 블록 생성
+      this._buildBlocksAndSidewalks(halfRoad);
+    }
+
+    _buildIntersections(halfRoad, whiteLineMat) {
+      const THREE = global.THREE;
+      const stripeGeoNS = new THREE.PlaneGeometry(0.65, 2.8);
+      const stripeGeoEW = new THREE.PlaneGeometry(2.8, 0.65);
+      const stopLineGeoNS = new THREE.PlaneGeometry(halfRoad - 0.8, 0.42);
+      const stopLineGeoEW = new THREE.PlaneGeometry(0.42, halfRoad - 0.8);
+
+      const cycleLen = (this.cfg.GREEN_SEC + this.cfg.YELLOW_SEC + this.cfg.ALL_RED_SEC) * 2;
+
+      for (let ix = 0; ix < this.gridCoords.length; ix += 1) {
+        for (let iz = 0; iz < this.gridCoords.length; iz += 1) {
+          const cx = this.gridCoords[ix];
+          const cz = this.gridCoords[iz];
+
+          // 4면 횡단보도 + 정지선
+          for (let s = -halfRoad + 1.2; s <= halfRoad - 1.2; s += 1.45) {
+            // 북쪽 & 남쪽 횡단보도
+            [cz - halfRoad - 1.8, cz + halfRoad + 1.8].forEach((zPos) => {
+              const stripe = new THREE.Mesh(stripeGeoNS, whiteLineMat);
+              stripe.rotation.x = -Math.PI / 2;
+              stripe.position.set(cx + s, 0.025, zPos);
+              this.scene.add(stripe);
+            });
+            // 서쪽 & 동쪽 횡단보도
+            [cx - halfRoad - 1.8, cx + halfRoad + 1.8].forEach((xPos) => {
+              const stripe = new THREE.Mesh(stripeGeoEW, whiteLineMat);
+              stripe.rotation.x = -Math.PI / 2;
+              stripe.position.set(xPos, 0.025, cz + s);
+              this.scene.add(stripe);
+            });
+          }
+
+          // 우측 통행 기준 4개 진입 정지선
+          // 북행(N) 진입: cz + halfRoad + 4.0, 우측 차선(+X)
+          const stopN = new THREE.Mesh(stopLineGeoNS, whiteLineMat);
+          stopN.rotation.x = -Math.PI / 2;
+          stopN.position.set(cx + halfRoad / 2, 0.028, cz + halfRoad + 4.1);
+          this.scene.add(stopN);
+
+          // 남행(S) 진입: cz - halfRoad - 4.0, 우측 차선(-X)
+          const stopS = new THREE.Mesh(stopLineGeoNS, whiteLineMat);
+          stopS.rotation.x = -Math.PI / 2;
+          stopS.position.set(cx - halfRoad / 2, 0.028, cz - halfRoad - 4.1);
+          this.scene.add(stopS);
+
+          // 동행(E) 진입: cx - halfRoad - 4.0, 우측 차선(+Z)
+          const stopE = new THREE.Mesh(stopLineGeoEW, whiteLineMat);
+          stopE.rotation.x = -Math.PI / 2;
+          stopE.position.set(cx - halfRoad - 4.1, 0.028, cz + halfRoad / 2);
+          this.scene.add(stopE);
+
+          // 서행(W) 진입: cx + halfRoad + 4.0, 우측 차선(-Z)
+          const stopW = new THREE.Mesh(stopLineGeoEW, whiteLineMat);
+          stopW.rotation.x = -Math.PI / 2;
+          stopW.position.set(cx + halfRoad + 4.1, 0.028, cz - halfRoad / 2);
+          this.scene.add(stopW);
+
+          // 4방향 신호등 (한국식 교차로 건너편 우측 배치 -> 정지선에서 전방 시인성 확보)
+          const lights = {
+            NS: [],
+            EW: []
+          };
+
+          // 북행 운전자용 신호등 (교차로 북동 코너, 남쪽 +Z를 바라봄)
+          lights.NS.push(this._createTrafficLight(cx + halfRoad + 1.0, cz - halfRoad - 1.2, 0));
+          // 남행 운전자용 신호등 (교차로 남서 코너, 북쪽 -Z를 바라봄)
+          lights.NS.push(this._createTrafficLight(cx - halfRoad - 1.0, cz + halfRoad + 1.2, Math.PI));
+          // 동행 운전자용 신호등 (교차로 남동 코너, 서쪽 -X를 바라봄)
+          lights.EW.push(this._createTrafficLight(cx + halfRoad + 1.2, cz + halfRoad + 1.0, -Math.PI / 2));
+          // 서행 운전자용 신호등 (교차로 북서 코너, 동쪽 +X를 바라봄)
+          lights.EW.push(this._createTrafficLight(cx - halfRoad - 1.2, cz - halfRoad - 1.0, Math.PI / 2));
+
+          // 보행자 2명 (남북 횡단보도 1명, 동서 횡단보도 1명)
+          const pedA = this._createPedestrian(cx, cz - halfRoad - 1.8, 'EW_WALK');
+          const pedB = this._createPedestrian(cx + halfRoad + 1.8, cz, 'NS_WALK');
+          this.pedestrians.push(pedA, pedB);
+
+          const intersection = {
+            id: `${ix}_${iz}`,
+            ix,
+            iz,
+            x: cx,
+            z: cz,
+            phaseOffset: ((ix * 7 + iz * 11) % cycleLen),
+            nsSignal: 'GREEN',
+            ewSignal: 'RED',
+            lights,
+            pedA,
+            pedB
+          };
+          this.intersections.push(intersection);
+        }
+      }
+    }
+
+    _createTrafficLight(x, z, rotY) {
+      const THREE = global.THREE;
+      const group = new THREE.Group();
+
+      const poleMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+      const housingMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
+
+      // 수직 기둥
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 5.8, 8), poleMat);
+      pole.position.y = 2.9;
+      group.add(pole);
+
+      // 차도 위로 뻗은 수평 암
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.18, 0.18), poleMat);
+      arm.position.set(-2.1, 5.5, 0);
+      group.add(arm);
+
+      // 신호등 함체 (운전자 방향 +Z를 향하도록 구성)
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.88, 0.42), housingMat);
+      housing.position.set(-3.1, 5.5, 0);
+      group.add(housing);
+
+      const lampGeo = new THREE.CircleGeometry(0.27, 12);
+      const redLamp = new THREE.Mesh(lampGeo, this.shared.lampOffMat);
+      redLamp.position.set(-3.82, 5.5, 0.23);
+      group.add(redLamp);
+
+      const yellowLamp = new THREE.Mesh(lampGeo, this.shared.lampOffMat);
+      yellowLamp.position.set(-3.1, 5.5, 0.23);
+      group.add(yellowLamp);
+
+      const greenLamp = new THREE.Mesh(lampGeo, this.shared.lampOffMat);
+      greenLamp.position.set(-2.38, 5.5, 0.23);
+      group.add(greenLamp);
+
+      group.position.set(x, 0, z);
+      group.rotation.y = rotY;
+      this.scene.add(group);
+
+      return { redLamp, yellowLamp, greenLamp };
+    }
+
+    _createPedestrian(baseX, baseZ, walkType) {
+      const THREE = global.THREE;
+      const group = new THREE.Group();
+
+      const shirtColors = [0x2563eb, 0xe11d48, 0xd97706, 0x059669, 0x7c3aed];
+      const shirtMat = new THREE.MeshLambertMaterial({
+        color: shirtColors[Math.floor(Math.random() * shirtColors.length)]
+      });
+      const skinMat = new THREE.MeshLambertMaterial({ color: 0xfed7aa });
+      const pantsMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+
+      const legs = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.78, 0.28), pantsMat);
+      legs.position.y = 0.39;
+      group.add(legs);
+
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.65, 0.32), shirtMat);
+      torso.position.y = 1.1;
+      group.add(torso);
+
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), skinMat);
+      head.position.y = 1.62;
+      group.add(head);
+
+      group.position.set(baseX, 0.22, baseZ);
+      this.scene.add(group);
+
+      return {
+        mesh: group,
+        baseX,
+        baseZ,
+        walkType,
+        progress: -1, // -1(한쪽 인도) ~ +1(반대쪽 인도)
+        dir: 1,
+        speed: 0.22 + Math.random() * 0.08
+      };
+    }
+
+    _buildBlocksAndSidewalks(halfRoad) {
+      const THREE = global.THREE;
+      const sidewalkMat = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
+      const curbEdgeMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8 });
+      const trunkMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+      const foliageMat = new THREE.MeshLambertMaterial({ color: 0x15803d });
+      const windowMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
+
+      const trunkGeo = new THREE.CylinderGeometry(0.22, 0.28, 2.2, 6);
+      const foliageGeo = new THREE.DodecahedronGeometry(1.45, 0);
+
+      // 격자 안쪽 및 외곽 블록 좌표 범위 생성
+      const ranges = [];
+      const outerPad = 32;
+      ranges.push([this.minCoord - halfRoad - outerPad, this.minCoord - halfRoad]);
+      for (let i = 0; i < this.gridCoords.length - 1; i += 1) {
+        ranges.push([this.gridCoords[i] + halfRoad, this.gridCoords[i + 1] - halfRoad]);
+      }
+      ranges.push([this.maxCoord + halfRoad, this.maxCoord + halfRoad + outerPad]);
+
+      const curbH = this.cfg.CURB_HEIGHT;
+      const swW = this.cfg.SIDEWALK_WIDTH;
+
+      ranges.forEach(([x0, x1], bxIdx) => {
+        ranges.forEach(([z0, z1], bzIdx) => {
+          const w = x1 - x0;
+          const d = z1 - z0;
+          if (w < 6 || d < 6) return;
+
+          const cx = (x0 + x1) / 2;
+          const cz = (z0 + z1) / 2;
+
+          // 단차가 있는 보도블록 인도 + 경계석
+          const sidewalk = new THREE.Mesh(new THREE.BoxGeometry(w, curbH, d), sidewalkMat);
+          sidewalk.position.set(cx, curbH / 2, cz);
+          this.scene.add(sidewalk);
+
+          const curbTrim = new THREE.Mesh(
+            new THREE.BoxGeometry(w + 0.08, curbH * 0.45, d + 0.08),
+            curbEdgeMat
+          );
+          curbTrim.position.set(cx, curbH * 0.23, cz);
+          this.scene.add(curbTrim);
+
+          // 인도 가장자리 가로수 (코너에서 약간 안쪽에 배치하여 시야 확보)
+          const inset = 2.0;
+          if (w > 24 && d > 24) {
+            const treePositions = [
+              [x0 + inset, cz - 10],
+              [x0 + inset, cz + 10],
+              [x1 - inset, cz - 10],
+              [x1 - inset, cz + 10],
+              [cx - 10, z0 + inset],
+              [cx + 10, z0 + inset],
+              [cx - 10, z1 - inset],
+              [cx + 10, z1 - inset]
+            ];
+            treePositions.forEach(([tx, tz]) => {
+              const tree = new THREE.Group();
+              const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+              trunk.position.y = 1.1;
+              tree.add(trunk);
+              const foliage = new THREE.Mesh(foliageGeo, foliageMat);
+              foliage.position.y = 3.0;
+              tree.add(foliage);
+              tree.position.set(tx, curbH, tz);
+              this.scene.add(tree);
+            });
+          }
+
+          // 인도 안쪽 상가/도심 빌딩 배치
+          const innerW = w - swW * 2;
+          const innerD = d - swW * 2;
+          if (innerW > 8 && innerD > 8) {
+            const subCols = innerW > 28 ? 2 : 1;
+            const subRows = innerD > 28 ? 2 : 1;
+            const cellW = innerW / subCols;
+            const cellD = innerD / subRows;
+
+            for (let sc = 0; sc < subCols; sc += 1) {
+              for (let sr = 0; sr < subRows; sr += 1) {
+                const seed = (bxIdx * 17 + bzIdx * 31 + sc * 7 + sr * 13) % 97;
+                const bW = cellW * (0.72 + (seed % 5) * 0.04);
+                const bD = cellD * (0.72 + ((seed + 2) % 5) * 0.04);
+                const bH = 8 + (seed % 6) * 4.2;
+
+                const bx = (x0 + swW) + (sc + 0.5) * cellW;
+                const bz = (z0 + swW) + (sr + 0.5) * cellD;
+                const color = BUILDING_PALETTE[seed % BUILDING_PALETTE.length];
+
+                const building = new THREE.Mesh(
+                  new THREE.BoxGeometry(bW, bH, bD),
+                  new THREE.MeshLambertMaterial({ color })
+                );
+                building.position.set(bx, curbH + bH / 2, bz);
+                this.scene.add(building);
+
+                // 건물 창문 밴드 (간단하고 가벼운 띠 형태)
+                for (let wy = 3.2; wy < bH - 1.5; wy += 3.2) {
+                  const band = new THREE.Mesh(
+                    new THREE.BoxGeometry(bW + 0.08, 1.05, bD + 0.08),
+                    windowMat
+                  );
+                  band.position.set(bx, curbH + wy, bz);
+                  this.scene.add(band);
+                }
+              }
+            }
+          }
+        });
+      });
+    }
+
+    _buildPlayerCar() {
+      const THREE = global.THREE;
+      const car = new THREE.Group();
+
+      const bodyMat = new THREE.MeshLambertMaterial({ color: 0x0284c7 });
+      const roofMat = new THREE.MeshLambertMaterial({ color: 0x0369a1 });
+      this.brakeLightMat = new THREE.MeshBasicMaterial({ color: 0x7f1d1d });
+      this.leftBlinkerMat = new THREE.MeshBasicMaterial({ color: 0x78350f });
+      this.rightBlinkerMat = new THREE.MeshBasicMaterial({ color: 0x78350f });
+
+      const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.62, 4.1), bodyMat);
+      chassis.position.y = 0.58;
+      car.add(chassis);
+
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.56, 2.0), roofMat);
+      cabin.position.set(0, 1.12, 0.15);
+      car.add(cabin);
+
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.42, 2.08), this.shared.glassMat);
+      glass.position.set(0, 1.12, 0.15);
+      car.add(glass);
+
+      // 헤드라이트 / 브레이크등 / 방향지시등
+      [-0.64, 0.64].forEach((x) => {
+        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.16, 0.08), this.shared.headlightMat);
+        hl.position.set(x, 0.62, -2.06);
+        car.add(hl);
+
+        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.08), this.brakeLightMat);
+        tl.position.set(x, 0.65, 2.06);
+        car.add(tl);
+      });
+
+      const leftBlink = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.1), this.leftBlinkerMat);
+      leftBlink.position.set(-0.88, 0.65, 2.06);
+      car.add(leftBlink);
+
+      const rightBlink = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.1), this.rightBlinkerMat);
+      rightBlink.position.set(0.88, 0.65, 2.06);
+      car.add(rightBlink);
+
+      // 앞바퀴 (조향각에 따라 실제 회전)
+      this.frontWheelPivots = [];
+      [-0.98, 0.98].forEach((x) => {
+        const pivot = new THREE.Group();
+        pivot.position.set(x, 0.38, -1.28);
+        const w = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
+        pivot.add(w);
+        car.add(pivot);
+        this.frontWheelPivots.push(pivot);
+      });
+
+      // 뒷바퀴
+      [-0.98, 0.98].forEach((x) => {
+        const w = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
+        w.position.set(x, 0.38, 1.28);
+        car.add(w);
+      });
+
+      this.scene.add(car);
+      this.playerCar = car;
+    }
+
+    _buildNavBeacon() {
+      const THREE = global.THREE;
+      const group = new THREE.Group();
+      const mat = new THREE.MeshBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.85 });
+
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.25, 2.6), mat);
+      shaft.position.z = 0.4;
+      group.add(shaft);
+
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(1.2, 2.2, 4), mat);
+      tip.rotation.x = -Math.PI / 2;
+      tip.rotation.y = Math.PI / 4;
+      tip.position.z = -1.6;
+      group.add(tip);
+
+      group.position.set(0, 6.2, 0);
+      this.scene.add(group);
+      this.navBeacon = group;
+    }
+
+    _spawnAiCars() {
+      const THREE = global.THREE;
+      this.aiCars.forEach((ai) => this.scene.remove(ai.mesh));
+      this.aiCars = [];
+
+      const laneOffset = this.cfg.LANE_WIDTH * 1.0; // 우측 바깥 차선 중심 근사
+      const spawnConfigs = [
+        { ix: 0, iz: 1, dirIdx: 1 },
+        { ix: 2, iz: 0, dirIdx: 2 },
+        { ix: 3, iz: 2, dirIdx: 3 },
+        { ix: 1, iz: 3, dirIdx: 0 },
+        { ix: 2, iz: 2, dirIdx: 0 },
+        { ix: 0, iz: 3, dirIdx: 1 },
+        { ix: 3, iz: 1, dirIdx: 2 },
+        { ix: 1, iz: 0, dirIdx: 1 }
+      ];
+
+      spawnConfigs.forEach((sc, idx) => {
+        const dir = DIRECTIONS[sc.dirIdx];
+        const car = new THREE.Group();
+        const color = AI_CAR_COLORS[idx % AI_CAR_COLORS.length];
+
+        const body = new THREE.Mesh(
+          new THREE.BoxGeometry(1.85, 0.65, 3.9),
+          new THREE.MeshLambertMaterial({ color })
+        );
+        body.position.y = 0.6;
+        car.add(body);
+
+        const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.5, 1.9), this.shared.glassMat);
+        cabin.position.y = 1.15;
+        car.add(cabin);
+
+        [
+          [-0.94, 0.38, -1.2],
+          [0.94, 0.38, -1.2],
+          [-0.94, 0.38, 1.2],
+          [0.94, 0.38, 1.2]
+        ].forEach((p) => {
+          const w = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
+          w.position.set(p[0], p[1], p[2]);
+          car.add(w);
+        });
+
+        // 우측 통행 차선 오프셋 계산: rightVec = (-dz, dx)
+        const rx = -dir.dz;
+        const rz = dir.dx;
+        const startX = this.gridCoords[sc.ix] + rx * laneOffset + dir.dx * 16;
+        const startZ = this.gridCoords[sc.iz] + rz * laneOffset + dir.dz * 16;
+
+        car.position.set(startX, 0, startZ);
+        car.rotation.y = dir.yaw;
+        this.scene.add(car);
+
+        this.aiCars.push({
+          mesh: car,
+          dirIdx: sc.dirIdx,
+          speed: 7.5 + (idx % 3) * 1.4,
+          targetSpeed: 7.5 + (idx % 3) * 1.4,
+          x: startX,
+          z: startZ
+        });
+      });
+    }
+
+    _resetPlayerPose() {
+      // 격자 (1, 2) 남쪽 도로에서 북쪽(-Z) 사거리 (1, 1)를 향해 우측 차선에 배치
+      this.carX = this.gridCoords[1] + this.cfg.LANE_WIDTH * 0.9;
+      this.carZ = this.gridCoords[2] - 18;
+      this.carYaw = 0; // 북쪽(-Z)
+      this.speed = 0;
+      this.currentWheelAngle = 0;
+
+      this.playerCar.visible = true;
+      this.playerCar.position.set(this.carX, 0, this.carZ);
+      this.playerCar.rotation.set(0, this.carYaw, 0);
+
+      this.camera.position.set(this.carX, 4.6, this.carZ + 9.2);
+      this.camLookTarget.set(this.carX, 1.4, this.carZ - 14);
+      this.camera.lookAt(this.camLookTarget);
+
+      this._assignNextMission(1, 1, 0);
+    }
+
+    _assignNextMission(targetIx, targetIz, approachDirIdx) {
+      const targetInter = this.intersections.find((it) => it.ix === targetIx && it.iz === targetIz);
+      if (!targetInter) return;
+
+      // 격자 내부로 이어지는 가능한 회전(좌회전, 우회전, 직진) 후보 계산
+      const candidates = [
+        { type: 'LEFT', label: '좌회전', icon: '⬅️', exitDirIdx: (approachDirIdx + 3) % 4 },
+        { type: 'RIGHT', label: '우회전', icon: '➡️', exitDirIdx: (approachDirIdx + 1) % 4 },
+        { type: 'STRAIGHT', label: '직진', icon: '⬆️', exitDirIdx: approachDirIdx }
+      ].filter((c) => {
+        const d = DIRECTIONS[c.exitDirIdx];
+        const nextIx = targetIx + d.dx;
+        const nextIz = targetIz + d.dz;
+        return nextIx >= 0 && nextIx < this.cfg.GRID_COUNT && nextIz >= 0 && nextIz < this.cfg.GRID_COUNT;
+      });
+
+      // 좌회전/우회전을 우선적으로 자주 배정하여 정밀 회전 연습 강화
+      const turnCandidates = candidates.filter((c) => c.type !== 'STRAIGHT');
+      const pool = turnCandidates.length > 0 && Math.random() < 0.78 ? turnCandidates : candidates;
+      const chosen = pool[Math.floor(Math.random() * pool.length)] || candidates[0];
+
+      if (!chosen) return;
+      const exitDir = DIRECTIONS[chosen.exitDirIdx];
+
+      this.navMission = {
+        intersection: targetInter,
+        approachDirIdx,
+        exitDirIdx: chosen.exitDirIdx,
+        type: chosen.type,
+        label: chosen.label,
+        icon: chosen.icon,
+        nextIx: targetIx + exitDir.dx,
+        nextIz: targetIz + exitDir.dz,
+        enteredBox: false
+      };
+
+      // 3D 안내 화살표 배치 (사거리 상공에서 회전 방향 지시)
+      if (this.navBeacon) {
+        this.navBeacon.position.set(targetInter.x, 6.4, targetInter.z);
+        this.navBeacon.rotation.y = exitDir.yaw;
+      }
+    }
+
+    startNewRun() {
+      this.score = 0;
+      this.distance = 0;
+      this.lives = this.cfg.INITIAL_LIVES;
+      this.invulnerableTimer = 0;
+      this.curbCooldown = 0;
+      this.signalCooldown = 0;
+      this.shakeTimer = 0;
+      this.stoppedIntersections.clear();
+      this.violatedIntersections.clear();
+      this.enteredGreenIntersections.clear();
+
+      this._spawnAiCars();
+      this._resetPlayerPose();
+      this.state = 'PLAYING';
+      this._emitHud(0, 0, 0);
+    }
+
+    setPaused(paused) {
+      if (this.state !== 'PLAYING' && this.state !== 'PAUSED') return;
+      this.state = paused ? 'PAUSED' : 'PLAYING';
+    }
+
+    returnToMenu() {
+      this.state = 'MENU';
+      this._resetPlayerPose();
+    }
+
+    /**
+     * 매 프레임 업데이트 (60fps)
+     * @param {number} dt 경과 시간(초)
+     * @param {{steer: number, steerDeg: number, throttle: number, brake: number, reverse?: boolean, autoAccel?: boolean}} input
+     */
+    update(dt, input) {
+      const clampedDt = Math.min(dt, 0.05);
+      this.simTime += clampedDt;
+
+      this._updateTrafficLights();
+      this._updatePedestrians(clampedDt);
+      this._updateAiCars(clampedDt);
+
+      if (this.navBeacon) {
+        this.navBeacon.position.y = 6.4 + Math.sin(this.simTime * 3.5) * 0.45;
+      }
+
+      if (this.state !== 'PLAYING') {
+        this.renderer.render(this.scene, this.camera);
+        this._renderMinimap();
+        return;
+      }
+
+      // 1. 정밀 가속 / 브레이크 / 완전 정차 / 후진 물리
+      const isBraking = input.brake > 0.1;
+      const isReversing = Boolean(input.reverse);
+      const isThrottling = input.throttle > 0.1 && !isBraking;
+
+      if (isBraking) {
+        if (this.speed > 0) {
+          this.speed = Math.max(0, this.speed - this.cfg.BRAKE_RATE * input.brake * clampedDt);
+        } else if (this.speed < 0) {
+          this.speed = Math.min(0, this.speed + this.cfg.BRAKE_RATE * input.brake * clampedDt);
+        }
+      } else if (isReversing) {
+        this.speed = Math.max(this.cfg.REVERSE_MAX_SPEED, this.speed - this.cfg.ACCEL_RATE * 0.8 * clampedDt);
+      } else if (isThrottling) {
+        const targetMax = input.autoAccel ? this.cfg.AUTO_CRUISE_SPEED : this.cfg.MAX_SPEED;
+        if (this.speed < targetMax) {
+          this.speed = Math.min(targetMax, this.speed + this.cfg.ACCEL_RATE * input.throttle * clampedDt);
+        } else {
+          this.speed = Math.max(targetMax, this.speed - this.cfg.COAST_DRAG * clampedDt);
+        }
+      } else {
+        // 탄력 감속 -> 완전 정차
+        if (this.speed > 0) {
+          this.speed = Math.max(0, this.speed - this.cfg.COAST_DRAG * clampedDt);
+        } else if (this.speed < 0) {
+          this.speed = Math.min(0, this.speed + this.cfg.COAST_DRAG * 1.4 * clampedDt);
+        }
+      }
+
+      // 2. 미세 조향 비선형 곡선 + Bicycle 모델 회전
+      const rawSteer = Math.max(-1, Math.min(1, input.steer || 0));
+      const shapedSteer = Math.sign(rawSteer) * Math.pow(Math.abs(rawSteer), this.cfg.STEER_CURVE_POWER);
+
+      // 고속일수록 최대 조향각을 살짝 줄여 직진 안정성 확보, 저속에서는 풀락 90도 회전
+      const speedNorm = Math.min(1, Math.abs(this.speed) / this.cfg.MAX_SPEED);
+      const maxAngle = this.cfg.MAX_WHEEL_ANGLE_RAD * (1 - speedNorm * 0.32);
+      const targetWheelAngle = shapedSteer * maxAngle;
+
+      this.currentWheelAngle +=
+        (targetWheelAngle - this.currentWheelAngle) * Math.min(1, this.cfg.STEER_RESPONSE_SPEED * clampedDt);
+
+      // 앞바퀴 시각 회전 (정차 중에도 바퀴 각도 확인 가능)
+      for (let i = 0; i < this.frontWheelPivots.length; i += 1) {
+        this.frontWheelPivots[i].rotation.y = -this.currentWheelAngle;
+      }
+
+      // 정차 시 제자리 회전 없음! 이동 속도에 비례해 실제 차량 궤적으로 회전
+      if (Math.abs(this.speed) > 0.05) {
+        const angularVel = -(this.speed / this.cfg.WHEELBASE) * Math.tan(this.currentWheelAngle);
+        this.carYaw = normalizeAngle(this.carYaw + angularVel * clampedDt);
+
+        const fwdX = -Math.sin(this.carYaw);
+        const fwdZ = -Math.cos(this.carYaw);
+        this.carX += fwdX * this.speed * clampedDt;
+        this.carZ += fwdZ * this.speed * clampedDt;
+
+        const stepDist = Math.abs(this.speed * clampedDt);
+        this.distance += stepDist;
+        this.score += stepDist * 0.6;
+      }
+
+      // 3. 인도(경계석) 및 외곽 경계 충돌 처리
+      this._enforceRoadBounds(clampedDt);
+
+      // 4. 차량 시각 갱신 (브레이크등 + 회전 방향지시등)
+      this.playerCar.position.set(this.carX, 0, this.carZ);
+      this.playerCar.rotation.y = this.carYaw;
+      this.playerCar.rotation.z = -this.currentWheelAngle * Math.min(1, Math.abs(this.speed) / 14) * 0.08;
+
+      this.brakeLightMat.color.setHex(isBraking || Math.abs(this.speed) < 0.2 ? 0xff1e42 : 0x7f1d1d);
+      const blinkOn = Math.floor(this.simTime * 3.5) % 2 === 0;
+      const turnLeftBlink = this.currentWheelAngle < -0.18 || (this.navMission && this.navMission.type === 'LEFT' && this._distToMission() < 28);
+      const turnRightBlink = this.currentWheelAngle > 0.18 || (this.navMission && this.navMission.type === 'RIGHT' && this._distToMission() < 28);
+      this.leftBlinkerMat.color.setHex(turnLeftBlink && blinkOn ? 0xfbbf24 : 0x78350f);
+      this.rightBlinkerMat.color.setHex(turnRightBlink && blinkOn ? 0xfbbf24 : 0x78350f);
+
+      // 무적 깜빡임
+      if (this.invulnerableTimer > 0) {
+        this.invulnerableTimer = Math.max(0, this.invulnerableTimer - clampedDt);
+        this.playerCar.visible = Math.floor(this.invulnerableTimer * 14) % 2 === 0;
+        if (this.invulnerableTimer === 0) this.playerCar.visible = true;
+      }
+      if (this.curbCooldown > 0) this.curbCooldown = Math.max(0, this.curbCooldown - clampedDt);
+      if (this.signalCooldown > 0) this.signalCooldown = Math.max(0, this.signalCooldown - clampedDt);
+
+      // 5. 신호등 정차/위반, 보행자·AI 차량 충돌, 사거리 좌/우회전 미션 판정
+      this._checkTrafficRulesAndMission();
+      this._checkDynamicCollisions();
+
+      // 6. 부드러운 3인칭 추적 카메라 (좌/우회전 시 시야 선회)
+      this._updateCamera(clampedDt);
+
+      this.renderer.render(this.scene, this.camera);
+      this._renderMinimap();
+      this._emitHud(input.steerDeg, isThrottling ? 1 : 0, isBraking ? 1 : 0);
+    }
+
+    _updateTrafficLights() {
+      const g = this.cfg.GREEN_SEC;
+      const y = this.cfg.YELLOW_SEC;
+      const r = this.cfg.ALL_RED_SEC;
+      const halfCycle = g + y + r;
+      const fullCycle = halfCycle * 2;
+
+      for (let i = 0; i < this.intersections.length; i += 1) {
+        const inter = this.intersections[i];
+        const t = (this.simTime + inter.phaseOffset) % fullCycle;
+
+        let ns = 'RED';
+        let ew = 'RED';
+        if (t < g) {
+          ns = 'GREEN';
+        } else if (t < g + y) {
+          ns = 'YELLOW';
+        } else if (t < halfCycle) {
+          ns = 'RED';
+        } else if (t < halfCycle + g) {
+          ew = 'GREEN';
+        } else if (t < halfCycle + g + y) {
+          ew = 'YELLOW';
+        }
+
+        if (inter.nsSignal !== ns) {
+          inter.nsSignal = ns;
+          this._applyLightVisual(inter.lights.NS, ns);
+        }
+        if (inter.ewSignal !== ew) {
+          inter.ewSignal = ew;
+          this._applyLightVisual(inter.lights.EW, ew);
+        }
+      }
+    }
+
+    _applyLightVisual(lightGroupList, signal) {
+      for (let i = 0; i < lightGroupList.length; i += 1) {
+        const l = lightGroupList[i];
+        l.redLamp.material = signal === 'RED' ? this.shared.lampRedMat : this.shared.lampOffMat;
+        l.yellowLamp.material = signal === 'YELLOW' ? this.shared.lampYellowMat : this.shared.lampOffMat;
+        l.greenLamp.material = signal === 'GREEN' ? this.shared.lampGreenMat : this.shared.lampOffMat;
+      }
+    }
+
+    _updatePedestrians(dt) {
+      const span = this.cfg.ROAD_WIDTH / 2 + 1.4;
+      for (let i = 0; i < this.intersections.length; i += 1) {
+        const inter = this.intersections[i];
+        // 북/남 횡단보도(EW 이동)는 NS 차량이 RED일 때 횡단
+        this._stepPedestrian(inter.pedA, inter.nsSignal === 'RED', span, dt);
+        // 동/서 횡단보도(NS 이동)는 EW 차량이 RED일 때 횡단
+        this._stepPedestrian(inter.pedB, inter.ewSignal === 'RED', span, dt);
+      }
+    }
+
+    _stepPedestrian(ped, canWalk, span, dt) {
+      const isInRoad = Math.abs(ped.progress) < 0.88;
+      if (canWalk || isInRoad) {
+        ped.progress += ped.dir * ped.speed * dt;
+        if (ped.progress >= 1) {
+          ped.progress = 1;
+          ped.dir = -1;
+        } else if (ped.progress <= -1) {
+          ped.progress = -1;
+          ped.dir = 1;
+        }
+      }
+
+      const bob = (canWalk || isInRoad) ? Math.abs(Math.sin(this.simTime * 8 + ped.baseX)) * 0.1 : 0;
+      if (ped.walkType === 'EW_WALK') {
+        ped.mesh.position.set(ped.baseX + ped.progress * span, 0.05 + bob, ped.baseZ);
+      } else {
+        ped.mesh.position.set(ped.baseX, 0.05 + bob, ped.baseZ + ped.progress * span);
+      }
+    }
+
+    _updateAiCars(dt) {
+      const laneOffset = this.cfg.LANE_WIDTH * 1.0;
+
+      for (let i = 0; i < this.aiCars.length; i += 1) {
+        const ai = this.aiCars[i];
+        const dir = DIRECTIONS[ai.dirIdx];
+
+        let mustStop = false;
+
+        // 1. 전방 사거리 적색/황색 신호 확인
+        for (let k = 0; k < this.intersections.length; k += 1) {
+          const inter = this.intersections[k];
+          const toX = inter.x - ai.x;
+          const toZ = inter.z - ai.z;
+          const forwardDist = toX * dir.dx + toZ * dir.dz;
+          const lateralDist = Math.abs(toX * (-dir.dz) + toZ * dir.dx);
+
+          if (lateralDist < 6.0 && forwardDist > 10.5 && forwardDist < 18.0) {
+            const sig = dir.axis === 'NS' ? inter.nsSignal : inter.ewSignal;
+            if (sig !== 'GREEN') {
+              mustStop = true;
+              break;
+            }
+          }
+        }
+
+        // 2. 전방 플레이어 차량 또는 다른 AI 차량 추돌 방지
+        if (!mustStop) {
+          const pToX = this.carX - ai.x;
+          const pToZ = this.carZ - ai.z;
+          const pFwd = pToX * dir.dx + pToZ * dir.dz;
+          const pLat = Math.abs(pToX * (-dir.dz) + pToZ * dir.dx);
+          if (pFwd > 2 && pFwd < 12.5 && pLat < 2.3) {
+            mustStop = true;
+          }
+        }
+
+        if (!mustStop) {
+          for (let j = 0; j < this.aiCars.length; j += 1) {
+            if (i === j) continue;
+            const other = this.aiCars[j];
+            const oToX = other.x - ai.x;
+            const oToZ = other.z - ai.z;
+            const oFwd = oToX * dir.dx + oToZ * dir.dz;
+            const oLat = Math.abs(oToX * (-dir.dz) + oToZ * dir.dx);
+            if (oFwd > 2 && oFwd < 11.5 && oLat < 2.1) {
+              mustStop = true;
+              break;
+            }
+          }
+        }
+
+        if (mustStop) {
+          ai.speed = Math.max(0, ai.speed - 14 * dt);
+        } else {
+          ai.speed = Math.min(ai.targetSpeed, ai.speed + 5.5 * dt);
+        }
+
+        ai.x += dir.dx * ai.speed * dt;
+        ai.z += dir.dz * ai.speed * dt;
+
+        // 격자 끝 교차로 도달 시 내부 방향으로 자연스럽게 우/좌회전 순환
+        const boundLimit = this.maxCoord + 8;
+        if (Math.abs(ai.x) > boundLimit || Math.abs(ai.z) > boundLimit) {
+          const nearestIx = this._nearestIndex(ai.x);
+          const nearestIz = this._nearestIndex(ai.z);
+          const turnOptions = [0, 1, 2, 3].filter((dIdx) => {
+            const d = DIRECTIONS[dIdx];
+            const nix = nearestIx + d.dx;
+            const niz = nearestIz + d.dz;
+            return nix >= 0 && nix < this.cfg.GRID_COUNT && niz >= 0 && niz < this.cfg.GRID_COUNT;
+          });
+          if (turnOptions.length > 0) {
+            ai.dirIdx = turnOptions[Math.floor(Math.random() * turnOptions.length)];
+            const nd = DIRECTIONS[ai.dirIdx];
+            ai.x = this.gridCoords[nearestIx] + (-nd.dz) * laneOffset;
+            ai.z = this.gridCoords[nearestIz] + nd.dx * laneOffset;
+          }
+        }
+
+        ai.mesh.position.set(ai.x, 0, ai.z);
+        ai.mesh.rotation.y = DIRECTIONS[ai.dirIdx].yaw;
+      }
+    }
+
+    _enforceRoadBounds(dt) {
+      const halfDrivable = this.cfg.ROAD_WIDTH / 2 - 1.05; // 차폭 절반 여유 반영
+
+      // 외곽 맵 끝 경계
+      if (Math.abs(this.carX) > this.worldBound) {
+        this.carX = Math.sign(this.carX) * this.worldBound;
+        this.speed *= 0.35;
+      }
+      if (Math.abs(this.carZ) > this.worldBound) {
+        this.carZ = Math.sign(this.carZ) * this.worldBound;
+        this.speed *= 0.35;
+      }
+
+      // 가장 가까운 세로 도로(x) 및 가로 도로(z)와의 거리 계산
+      const nearX = this.gridCoords[this._nearestIndex(this.carX)];
+      const nearZ = this.gridCoords[this._nearestIndex(this.carZ)];
+      const dx = this.carX - nearX;
+      const dz = this.carZ - nearZ;
+
+      const offNsRoad = Math.abs(dx) > halfDrivable;
+      const offEwRoad = Math.abs(dz) > halfDrivable;
+
+      // 두 도로 모두 벗어난 경우 -> 인도(연석) 침범!
+      if (offNsRoad && offEwRoad) {
+        const penX = Math.abs(dx) - halfDrivable;
+        const penZ = Math.abs(dz) - halfDrivable;
+
+        if (penX < penZ) {
+          this.carX = nearX + Math.sign(dx) * halfDrivable;
+        } else {
+          this.carZ = nearZ + Math.sign(dz) * halfDrivable;
+        }
+
+        this.speed *= 0.55;
+        this.shakeTimer = Math.max(this.shakeTimer, 0.22);
+
+        if (this.curbCooldown <= 0 && Math.abs(this.speed) > 0.6) {
+          this.curbCooldown = 1.6;
+          this.score = Math.max(0, this.score - this.cfg.CURB_PENALTY);
+          if (typeof this.callbacks.onWarning === 'function') {
+            this.callbacks.onWarning(`인도(경계석) 침범 주의! -${this.cfg.CURB_PENALTY}`);
+          }
+        }
+      }
+    }
+
+    _checkTrafficRulesAndMission() {
+      const fwdX = -Math.sin(this.carYaw);
+      const fwdZ = -Math.cos(this.carYaw);
+      const headingDir = this._getDominantDirection(fwdX, fwdZ);
+
+      for (let i = 0; i < this.intersections.length; i += 1) {
+        const inter = this.intersections[i];
+        const toX = inter.x - this.carX;
+        const toZ = inter.z - this.carZ;
+        const dist = Math.hypot(toX, toZ);
+        const forwardDist = toX * headingDir.dx + toZ * headingDir.dz;
+        const lateralDist = Math.abs(toX * (-headingDir.dz) + toZ * headingDir.dx);
+        const mySignal = headingDir.axis === 'NS' ? inter.nsSignal : inter.ewSignal;
+
+        // 사거리에서 멀어지면 기록 초기화
+        if (dist > 28) {
+          this.stoppedIntersections.delete(inter.id);
+          this.violatedIntersections.delete(inter.id);
+          this.enteredGreenIntersections.delete(inter.id);
+          continue;
+        }
+
+        // 1. 적색 신호 정지선 안전 정차 보너스 (정지선 부근 9.5~18m, 속도 0.5m/s 이하)
+        if (
+          mySignal === 'RED' &&
+          lateralDist < 7.2 &&
+          forwardDist >= 9.0 &&
+          forwardDist <= 18.5 &&
+          Math.abs(this.speed) < 0.5 &&
+          !this.stoppedIntersections.has(inter.id)
+        ) {
+          this.stoppedIntersections.add(inter.id);
+          this.score += this.cfg.STOP_BONUS;
+          if (typeof this.callbacks.onSafeStop === 'function') {
+            this.callbacks.onSafeStop(this.cfg.STOP_BONUS);
+          }
+        }
+
+        // 2. 녹색/황색일 때 정상 진입 기록
+        if (dist < 8.5 && (mySignal === 'GREEN' || mySignal === 'YELLOW')) {
+          this.enteredGreenIntersections.add(inter.id);
+        }
+
+        // 3. 적색 신호 위반 판정 (녹색 진입 기록 없이 사거리 중심 6.2m 이내 진입)
+        if (
+          dist < 6.2 &&
+          mySignal === 'RED' &&
+          this.speed > 1.2 &&
+          !this.enteredGreenIntersections.has(inter.id) &&
+          !this.violatedIntersections.has(inter.id) &&
+          this.signalCooldown <= 0
+        ) {
+          this.violatedIntersections.add(inter.id);
+          this.signalCooldown = 2.5;
+          this.score = Math.max(0, this.score - this.cfg.SIGNAL_PENALTY);
+          this._applyPenaltyLife('적색 신호 위반! 정지선 앞에 정차하세요');
+        }
+      }
+
+      // 4. 네비게이션 좌회전/우회전/직진 미션 완료 체크
+      if (this.navMission) {
+        const mInter = this.navMission.intersection;
+        const mDist = Math.hypot(mInter.x - this.carX, mInter.z - this.carZ);
+
+        if (mDist < 9.0) {
+          this.navMission.enteredBox = true;
+        }
+
+        if (this.navMission.enteredBox && mDist >= 11.5) {
+          const exitDir = DIRECTIONS[this.navMission.exitDirIdx];
+          const fromInterX = this.carX - mInter.x;
+          const fromInterZ = this.carZ - mInter.z;
+          const alongExit = fromInterX * exitDir.dx + fromInterZ * exitDir.dz;
+          const yawDiff = Math.abs(normalizeAngle(this.carYaw - exitDir.yaw));
+
+          if (alongExit > 9.5 && yawDiff < 0.72) {
+            // 지시된 방향 회전/통과 성공!
+            this.score += this.cfg.TURN_BONUS;
+            if (typeof this.callbacks.onMissionComplete === 'function') {
+              this.callbacks.onMissionComplete(this.navMission.label, this.cfg.TURN_BONUS);
+            }
+            this._assignNextMission(this.navMission.nextIx, this.navMission.nextIz, this.navMission.exitDirIdx);
+          } else if (mDist > 22) {
+            // 다른 길로 진입한 경우 현재 주행 방향 기준으로 네비게이션 자동 재탐색
+            const newDirIdx = this._getDominantDirectionIndex(fwdX, fwdZ);
+            const nd = DIRECTIONS[newDirIdx];
+            const nextIx = Math.max(0, Math.min(this.cfg.GRID_COUNT - 1, this._nearestIndex(this.carX) + nd.dx));
+            const nextIz = Math.max(0, Math.min(this.cfg.GRID_COUNT - 1, this._nearestIndex(this.carZ) + nd.dz));
+            this._assignNextMission(nextIx, nextIz, newDirIdx);
+          }
+        }
+      }
+    }
+
+    _checkDynamicCollisions() {
+      if (this.invulnerableTimer > 0) return;
+
+      // AI 차량 충돌 판정
+      for (let i = 0; i < this.aiCars.length; i += 1) {
+        const ai = this.aiCars[i];
+        const dist = Math.hypot(ai.x - this.carX, ai.z - this.carZ);
+        if (dist < 2.65) {
+          // 충돌 반발
+          const pushX = (this.carX - ai.x) / Math.max(0.1, dist);
+          const pushZ = (this.carZ - ai.z) / Math.max(0.1, dist);
+          this.carX += pushX * 0.9;
+          this.carZ += pushZ * 0.9;
+          this.speed = 0;
+          this._applyPenaltyLife('차량 접촉 사고!');
+          return;
+        }
+      }
+
+      // 보행자 충돌 판정
+      for (let i = 0; i < this.pedestrians.length; i += 1) {
+        const ped = this.pedestrians[i];
+        const dist = Math.hypot(ped.mesh.position.x - this.carX, ped.mesh.position.z - this.carZ);
+        if (dist < 1.9 && Math.abs(this.speed) > 0.8) {
+          this.speed = 0;
+          this._applyPenaltyLife('보행자 주의! 횡단보도 앞 일시정지');
+          return;
+        }
+      }
+    }
+
+    _applyPenaltyLife(reason) {
+      this.lives -= 1;
+      this.invulnerableTimer = this.cfg.INVULNERABLE_SEC;
+      this.shakeTimer = 0.42;
+
+      if (typeof this.callbacks.onCrash === 'function') {
+        this.callbacks.onCrash(this.lives, reason);
+      }
+
+      if (this.lives <= 0) {
+        this.state = 'GAMEOVER';
+        const finalScore = Math.floor(this.score);
+        if (finalScore > this.bestScore) {
+          this.bestScore = finalScore;
+          this._saveBestScore(this.bestScore);
+        }
+        if (typeof this.callbacks.onGameOver === 'function') {
+          this.callbacks.onGameOver({
+            score: finalScore,
+            distance: Math.floor(this.distance),
+            bestScore: this.bestScore
+          });
+        }
+      }
+    }
+
+    _updateCamera(dt) {
+      const fwdX = -Math.sin(this.carYaw);
+      const fwdZ = -Math.cos(this.carYaw);
+
+      const camDist = 9.0 + (Math.abs(this.speed) / this.cfg.MAX_SPEED) * 1.4;
+      const desiredX = this.carX - fwdX * camDist;
+      const desiredZ = this.carZ - fwdZ * camDist;
+      const desiredY = 4.6;
+
+      let shakeX = 0;
+      let shakeY = 0;
+      if (this.shakeTimer > 0) {
+        this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+        const mag = this.shakeTimer * 0.55;
+        shakeX = (Math.random() - 0.5) * mag;
+        shakeY = (Math.random() - 0.5) * mag;
+      }
+
+      const smooth = Math.min(1, 7.5 * dt);
+      this.camera.position.x += (desiredX - this.camera.position.x) * smooth + shakeX;
+      this.camera.position.y += (desiredY - this.camera.position.y) * smooth + shakeY;
+      this.camera.position.z += (desiredZ - this.camera.position.z) * smooth;
+
+      const lookX = this.carX + fwdX * 15;
+      const lookZ = this.carZ + fwdZ * 15;
+      this.camLookTarget.x += (lookX - this.camLookTarget.x) * Math.min(1, 9.0 * dt);
+      this.camLookTarget.y = 1.45;
+      this.camLookTarget.z += (lookZ - this.camLookTarget.z) * Math.min(1, 9.0 * dt);
+      this.camera.lookAt(this.camLookTarget);
+    }
+
+    _getUpcomingSignalInfo() {
+      const fwdX = -Math.sin(this.carYaw);
+      const fwdZ = -Math.cos(this.carYaw);
+      const headingDir = this._getDominantDirection(fwdX, fwdZ);
+
+      let nearest = null;
+      let minDist = Infinity;
+
+      for (let i = 0; i < this.intersections.length; i += 1) {
+        const inter = this.intersections[i];
+        const toX = inter.x - this.carX;
+        const toZ = inter.z - this.carZ;
+        const forwardDist = toX * headingDir.dx + toZ * headingDir.dz;
+        const lateralDist = Math.abs(toX * (-headingDir.dz) + toZ * headingDir.dx);
+
+        if (lateralDist < 9.5 && forwardDist > 3 && forwardDist < 58 && forwardDist < minDist) {
+          minDist = forwardDist;
+          nearest = {
+            signal: headingDir.axis === 'NS' ? inter.nsSignal : inter.ewSignal,
+            distance: Math.max(0, Math.round(forwardDist - 11))
+          };
+        }
+      }
+      return nearest;
+    }
+
+    _distToMission() {
+      if (!this.navMission) return 999;
+      return Math.hypot(
+        this.navMission.intersection.x - this.carX,
+        this.navMission.intersection.z - this.carZ
+      );
+    }
+
+    _emitHud(steerDeg, throttle, brake) {
+      if (typeof this.callbacks.onHudUpdate !== 'function') return;
+
+      const speedKmh = Math.round(this.speed * 3.6);
+      const speedRatio = Math.min(1, Math.abs(this.speed) / this.cfg.MAX_SPEED);
+      const signalInfo = this._getUpcomingSignalInfo();
+
+      let navText = '안전 운전하세요';
+      let navIcon = '🧭';
+      if (this.navMission) {
+        const distM = Math.max(0, Math.round(this._distToMission() - 8));
+        navIcon = this.navMission.icon;
+        navText = distM <= 5
+          ? `사거리에서 ${this.navMission.label}`
+          : `전방 ${distM}m 사거리 ${this.navMission.label}`;
+      }
+
+      this.callbacks.onHudUpdate({
+        score: Math.floor(this.score),
+        distance: Math.floor(this.distance),
+        lives: this.lives,
+        bestScore: Math.max(this.bestScore, Math.floor(this.score)),
+        speedKmh,
+        speedRatio,
+        steerDeg,
+        throttle,
+        brake,
+        cityNav: {
+          icon: navIcon,
+          text: navText,
+          signal: signalInfo ? signalInfo.signal : null,
+          signalDist: signalInfo ? signalInfo.distance : null
+        }
+      });
+    }
+
+    _renderMinimap() {
+      if (!this.minimapCtx || !this.minimapCanvas) return;
+      const ctx = this.minimapCtx;
+      const w = this.minimapCanvas.width;
+      const h = this.minimapCanvas.height;
+      const pad = 14;
+      const worldSpan = this.worldBound * 2;
+      const scale = (w - pad * 2) / worldSpan;
+
+      const toMx = (wx) => pad + (wx + this.worldBound) * scale;
+      const toMy = (wz) => pad + (wz + this.worldBound) * scale;
+
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, w, h);
+
+      // 도로 격자 그리기
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = Math.max(5, this.cfg.ROAD_WIDTH * scale);
+      this.gridCoords.forEach((c) => {
+        ctx.beginPath();
+        ctx.moveTo(toMx(c), pad);
+        ctx.lineTo(toMx(c), h - pad);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(pad, toMy(c));
+        ctx.lineTo(w - pad, toMy(c));
+        ctx.stroke();
+      });
+
+      // 사거리 신호 상태 표시 (NS 기준 색)
+      this.intersections.forEach((inter) => {
+        ctx.fillStyle =
+          inter.nsSignal === 'GREEN' ? '#22c55e' : inter.nsSignal === 'YELLOW' ? '#facc15' : '#ef4444';
+        ctx.beginPath();
+        ctx.arc(toMx(inter.x), toMy(inter.z), 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // 네비게이션 목표 사거리 강조 링
+      if (this.navMission) {
+        const mx = toMx(this.navMission.intersection.x);
+        const my = toMy(this.navMission.intersection.z);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(mx, my, 7 + Math.sin(this.simTime * 6) * 1.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // AI 차량 점
+      ctx.fillStyle = '#94a3b8';
+      this.aiCars.forEach((ai) => {
+        ctx.beginPath();
+        ctx.arc(toMx(ai.x), toMy(ai.z), 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // 플레이어 차량 화살표
+      const px = toMx(this.carX);
+      const py = toMy(this.carZ);
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(-this.carYaw);
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(0, -6.5);
+      ctx.lineTo(4.5, 5);
+      ctx.lineTo(0, 2.5);
+      ctx.lineTo(-4.5, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    _nearestIndex(val) {
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < this.gridCoords.length; i += 1) {
+        const d = Math.abs(this.gridCoords[i] - val);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      return bestIdx;
+    }
+
+    _getDominantDirectionIndex(fwdX, fwdZ) {
+      if (Math.abs(fwdZ) >= Math.abs(fwdX)) {
+        return fwdZ <= 0 ? 0 : 2; // N : S
+      }
+      return fwdX >= 0 ? 1 : 3; // E : W
+    }
+
+    _getDominantDirection(fwdX, fwdZ) {
+      return DIRECTIONS[this._getDominantDirectionIndex(fwdX, fwdZ)];
+    }
+
+    _handleResize() {
+      if (!this.renderer || !this.camera) return;
+      const w = this.container.clientWidth || global.innerWidth;
+      const h = this.container.clientHeight || global.innerHeight;
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(w, h);
+    }
+
+    _loadBestScore() {
+      try {
+        return Number(global.localStorage.getItem(global.GAME_CONFIG.STORAGE_CITY_BEST_KEY)) || 0;
+      } catch (err) {
+        return 0;
+      }
+    }
+
+    _saveBestScore(score) {
+      try {
+        global.localStorage.setItem(global.GAME_CONFIG.STORAGE_CITY_BEST_KEY, String(score));
+      } catch (err) {
+        // 무시
+      }
+    }
+
+    dispose() {
+      global.removeEventListener('resize', this._onResize);
+      if (this.renderer) {
+        this.renderer.dispose();
+      }
+    }
+  }
+
+  global.CityDrivingGame = CityDrivingGame;
+})(window);

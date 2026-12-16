@@ -106,10 +106,108 @@ body {
   transform: translateY(-1px);
 }
 
+/* 도심 사거리 네비게이션 & 전방 신호등 HUD */
+.city-nav-hud {
+  position: fixed;
+  top: 80px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  backdrop-filter: blur(8px);
+  border-radius: 14px;
+  padding: 8px 16px;
+  pointer-events: none;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+}
+
+.nav-direction {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nav-icon {
+  font-size: 22px;
+  line-height: 1;
+}
+
+.nav-text {
+  font-size: 15px;
+  font-weight: 800;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+
+.traffic-signal-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 12px;
+  border-left: 1px solid rgba(148, 163, 184, 0.3);
+}
+
+.sig-bulb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #1e293b;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.sig-bulb.red.on {
+  background: #ef4444;
+  box-shadow: 0 0 10px #ef4444;
+}
+
+.sig-bulb.yellow.on {
+  background: #facc15;
+  box-shadow: 0 0 10px #facc15;
+}
+
+.sig-bulb.green.on {
+  background: #22c55e;
+  box-shadow: 0 0 10px #22c55e;
+}
+
+.sig-label {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #cbd5e1;
+  min-width: 68px;
+}
+
+/* 도심 미니맵 */
+.minimap-panel {
+  position: fixed;
+  top: 74px;
+  right: 20px;
+  z-index: 12;
+  padding: 6px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+#minimap-canvas {
+  display: block;
+  width: 156px;
+  height: 156px;
+  border-radius: 8px;
+}
+
 /* 알림 토스트 */
 .toast-banner {
   position: fixed;
-  top: 90px;
+  top: 138px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 15;

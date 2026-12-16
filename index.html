@@ -14,6 +14,7 @@
   <script src="js/audio.js" defer></script>
   <script src="js/motion.js" defer></script>
   <script src="js/game.js" defer></script>
+  <script src="js/city_game.js" defer></script>
   <script src="js/main.js" defer></script>
 </head>
 <body>
@@ -46,6 +47,25 @@
       <button id="btn-pause" class="icon-btn" title="일시정지">⏸</button>
     </div>
   </header>
+
+  <!-- 도심 사거리 전용: 네비게이션 & 전방 신호등 HUD -->
+  <section id="city-nav-hud" class="city-nav-hud hidden">
+    <div class="nav-direction">
+      <span id="nav-icon" class="nav-icon">⬆️</span>
+      <span id="nav-text" class="nav-text">전방 사거리 준비 중</span>
+    </div>
+    <div id="traffic-signal-box" class="traffic-signal-box">
+      <span id="sig-red" class="sig-bulb red"></span>
+      <span id="sig-yellow" class="sig-bulb yellow"></span>
+      <span id="sig-green" class="sig-bulb green"></span>
+      <span id="sig-label" class="sig-label">신호 대기</span>
+    </div>
+  </section>
+
+  <!-- 도심 사거리 전용: 우측 상단 실시간 미니맵 -->
+  <aside id="minimap-panel" class="minimap-panel hidden">
+    <canvas id="minimap-canvas" width="156" height="156"></canvas>
+  </aside>
 
   <!-- 중앙 알림 배너 (니어미스, 경고 등) -->
   <div id="toast-banner" class="toast-banner hidden"></div>
@@ -93,11 +113,18 @@
 
       <div class="settings-grid">
         <div class="setting-group">
+          <label for="select-course-mode">주행 코스</label>
+          <select id="select-course-mode">
+            <option value="city" selected>도심 사거리 주행 (인도 · 신호등 · 정차 · 좌/우회전)</option>
+            <option value="highway">고속도로 무한 주행 (4차선 고속 드라이브)</option>
+          </select>
+        </div>
+        <div class="setting-group">
           <label for="select-input-mode">조작 방식</label>
           <select id="select-input-mode">
-            <option value="motion_grip" selected>모션캡쳐 (주먹=가속 / 손펴기=브레이크)</option>
-            <option value="motion_auto">모션캡쳐 (자동 가속 / 손펴기=브레이크)</option>
-            <option value="keyboard">키보드 모드 (WASD / 방향키)</option>
+            <option value="motion_grip" selected>모션캡쳐 (주먹=가속 / 손펴기=브레이크·정차)</option>
+            <option value="motion_auto">모션캡쳐 (자동 서행 / 손펴기=브레이크·정차)</option>
+            <option value="keyboard">키보드 모드 (WASD / 방향키 / R=후진)</option>
           </select>
         </div>
         <div class="setting-group">
@@ -107,9 +134,10 @@
       </div>
 
       <div class="guide-box">
-        <div><strong>조향:</strong> 양손으로 핸들을 잡듯 좌우로 기울이기</div>
-        <div><strong>가속/감속:</strong> 양손 주먹 쥐기(가속) · 손바닥 펴기(브레이크)</div>
-        <div><strong>비상 조작:</strong> 주행 중에도 키보드(←/→/↑/↓)로 즉시 조작 가능</div>
+        <div><strong>조향:</strong> 양손 가상 핸들 기울기 (도심 모드에서 정밀 90° 좌/우회전 지원)</div>
+        <div><strong>가속/정차:</strong> 주먹 쥐기(출발·가속) · 양손 펴기(브레이크·0km/h 완전 정차)</div>
+        <div><strong>사거리 규칙:</strong> 적색 신호 시 정지선 앞 정차 후 녹색 신호에 좌/우회전</div>
+        <div><strong>비상/후진:</strong> 주행 중 방향키(←/→/↑/↓) 및 <code>R</code> 키(후진) 즉시 사용 가능</div>
       </div>
 
       <div id="camera-error-box" class="error-box hidden"></div>

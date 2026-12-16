@@ -45,7 +45,43 @@
       CAMERA_HEIGHT: 240
     },
 
-    STORAGE_BEST_KEY: 'motion_driver1_best_score'
+    STORAGE_BEST_KEY: 'motion_driver1_best_score',
+    STORAGE_CITY_BEST_KEY: 'motion_driver1_city_best_score',
+
+    // 일반 도심 사거리 정밀 주행 파라미터
+    CITY: {
+      GRID_COUNT: 4,            // 4x4 사거리 격자
+      BLOCK_SIZE: 68,           // 사거리 중심 간 거리 (m)
+      ROAD_WIDTH: 14,           // 왕복 4차선 도로 폭 (m)
+      LANE_WIDTH: 3.5,          // 1개 차선 폭 (m)
+      SIDEWALK_WIDTH: 3.8,      // 인도 폭 (m)
+      CURB_HEIGHT: 0.22,        // 인도 경계석 높이 (m)
+
+      // 정밀 주행 차량 물리 (m/s, 1 m/s = 3.6 km/h)
+      MAX_SPEED: 16.8,          // 약 60 km/h (도심 주행 속도)
+      AUTO_CRUISE_SPEED: 10.5,  // 자동 가속 모드 순항 속도 (약 38 km/h)
+      REVERSE_MAX_SPEED: -4.5,  // 후진 최고 속도 (약 -16 km/h)
+      ACCEL_RATE: 6.2,          // 부드러운 가속도
+      BRAKE_RATE: 14.5,         // 확실한 정차 제동력
+      COAST_DRAG: 2.8,          // 페달 뗄 때 자연 감속
+      WHEELBASE: 2.8,           // 축거 (m)
+      MAX_WHEEL_ANGLE_RAD: 0.64,// 최대 앞바퀴 조향각 (~36.7도, 90도 회전 최적화)
+      STEER_RESPONSE_SPEED: 5.5,// 앞바퀴 조향 추종 속도
+      STEER_CURVE_POWER: 1.35,  // 미세 조향 비선형 곡선 (작은 기울기 정밀 제어)
+
+      // 신호등 주기 (초)
+      GREEN_SEC: 10.0,
+      YELLOW_SEC: 2.5,
+      ALL_RED_SEC: 1.2,
+
+      // 점수 및 판정
+      INITIAL_LIVES: 5,
+      INVULNERABLE_SEC: 1.8,
+      STOP_BONUS: 200,
+      TURN_BONUS: 300,
+      SIGNAL_PENALTY: 150,
+      CURB_PENALTY: 50
+    }
   };
 
   global.GAME_CONFIG = GAME_CONFIG;

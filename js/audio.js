@@ -85,6 +85,14 @@
       this._playTone(520, 780, 0.12, 'triangle', 0.07);
     }
 
+    playSuccess() {
+      this._playTone(660, 990, 0.16, 'sine', 0.08);
+    }
+
+    playWarning() {
+      this._playTone(320, 220, 0.18, 'square', 0.06);
+    }
+
     playCrash() {
       if (!this.initialized || !this.ctx || this.muted) return;
       const now = this.ctx.currentTime;

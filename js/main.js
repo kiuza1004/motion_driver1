@@ -6,11 +6,21 @@
       gameContainer: document.getElementById('game-container'),
       webcamVideo: document.getElementById('webcam-video'),
       motionCanvas: document.getElementById('motion-canvas'),
+      minimapCanvas: document.getElementById('minimap-canvas'),
 
       hudTop: document.getElementById('hud-top'),
       hudBottom: document.getElementById('hud-bottom'),
       webcamPanel: document.getElementById('webcam-panel'),
+      cityNavHud: document.getElementById('city-nav-hud'),
+      minimapPanel: document.getElementById('minimap-panel'),
       toastBanner: document.getElementById('toast-banner'),
+
+      navIcon: document.getElementById('nav-icon'),
+      navText: document.getElementById('nav-text'),
+      sigRed: document.getElementById('sig-red'),
+      sigYellow: document.getElementById('sig-yellow'),
+      sigGreen: document.getElementById('sig-green'),
+      sigLabel: document.getElementById('sig-label'),
 
       hudScore: document.getElementById('hud-score'),
       hudDistance: document.getElementById('hud-distance'),
@@ -31,6 +41,7 @@
       gameoverOverlay: document.getElementById('gameover-overlay'),
       cameraErrorBox: document.getElementById('camera-error-box'),
 
+      courseModeSelect: document.getElementById('select-course-mode'),
       inputModeSelect: document.getElementById('select-input-mode'),
       sensitivityRange: document.getElementById('range-sensitivity'),
       sensitivityValue: document.getElementById('sensitivity-value'),
@@ -50,6 +61,8 @@
 
     const sound = new global.SoundManager();
     let toastTimer = null;
+    let activeCourse = null;
+    let game = null;
 
     function showToast(message) {
       dom.toastBanner.textContent = message;
@@ -57,7 +70,7 @@
       if (toastTimer) clearTimeout(toastTimer);
       toastTimer = setTimeout(() => {
         dom.toastBanner.classList.add('hidden');
-      }, 1200);
+      }, 1500);
     }
 
     function showCameraError(message) {
@@ -70,10 +83,28 @@
       dom.cameraErrorBox.classList.remove('hidden');
     }
 
-    // 3D 게임 엔진 초기화
-    let game;
-    try {
-      game = new global.DrivingGame(dom.gameContainer, {
+    function updateCityNavUi(cityNav) {
+      if (!cityNav) return;
+      dom.navIcon.textContent = cityNav.icon;
+      dom.navText.textContent = cityNav.text;
+
+      dom.sigRed.classList.toggle('on', cityNav.signal === 'RED');
+      dom.sigYellow.classList.toggle('on', cityNav.signal === 'YELLOW');
+      dom.sigGreen.classList.toggle('on', cityNav.signal === 'GREEN');
+
+      if (cityNav.signal === 'RED') {
+        dom.sigLabel.textContent = `적색 (${cityNav.signalDist}m)`;
+      } else if (cityNav.signal === 'YELLOW') {
+        dom.sigLabel.textContent = `황색 감속`;
+      } else if (cityNav.signal === 'GREEN') {
+        dom.sigLabel.textContent = `녹색 진행`;
+      } else {
+        dom.sigLabel.textContent = '주행 중';
+      }
+    }
+
+    function buildGameCallbacks() {
+      return {
         onHudUpdate: (data) => {
           dom.hudScore.textContent = data.score.toLocaleString();
           dom.hudDistance.textContent = `${data.distance.toLocaleString()} m`;
@@ -87,7 +118,11 @@
           dom.wheelSvg.style.transform = `rotate(${data.steerDeg.toFixed(1)}deg)`;
           dom.hudSteerDeg.textContent = `${Math.round(data.steerDeg)}°`;
 
-          sound.updateEngine(data.speedRatio, game.state === 'PLAYING');
+          if (data.cityNav) {
+            updateCityNavUi(data.cityNav);
+          }
+
+          sound.updateEngine(data.speedRatio, game && game.state === 'PLAYING');
         },
         onCoin: (bonus) => {
           sound.playCoin();
@@ -97,10 +132,23 @@
           sound.playNearMiss();
           showToast(`아슬아슬 추월! +${bonus}`);
         },
-        onCrash: (remainingLives) => {
+        onSafeStop: (bonus) => {
+          sound.playSuccess();
+          showToast(`신호 정지선 정차 성공! +${bonus}`);
+        },
+        onMissionComplete: (turnLabel, bonus) => {
+          sound.playSuccess();
+          showToast(`사거리 ${turnLabel} 성공! +${bonus}`);
+        },
+        onWarning: (msg) => {
+          sound.playWarning();
+          showToast(msg);
+        },
+        onCrash: (remainingLives, reason) => {
           sound.playCrash();
           if (remainingLives > 0) {
-            showToast(`충돌! 남은 생명 ${remainingLives}`);
+            const prefix = reason || '충돌!';
+            showToast(`${prefix} (남은 생명 ${remainingLives})`);
           }
         },
         onGameOver: (stats) => {
@@ -110,11 +158,44 @@
           dom.finalBest.textContent = stats.bestScore.toLocaleString();
           dom.gameoverOverlay.classList.remove('hidden');
         }
-      });
-    } catch (err) {
-      showCameraError(`3D 렌더링 초기화 실패: ${err.message}`);
-      return;
+      };
     }
+
+    function initCourseEngine(courseType) {
+      if (activeCourse === courseType && game) return true;
+
+      if (game) {
+        if (typeof game.dispose === 'function') {
+          game.dispose();
+        } else if (game.renderer) {
+          game.renderer.dispose();
+        }
+        game = null;
+      }
+
+      try {
+        const callbacks = buildGameCallbacks();
+        if (courseType === 'city') {
+          game = new global.CityDrivingGame(dom.gameContainer, dom.minimapCanvas, callbacks);
+        } else {
+          game = new global.DrivingGame(dom.gameContainer, callbacks);
+        }
+        activeCourse = courseType;
+        return true;
+      } catch (err) {
+        showCameraError(`3D 렌더링 초기화 실패: ${err.message}`);
+        return false;
+      }
+    }
+
+    // 초기 배경 3D 씬 로드 (기본: 도심 사거리)
+    initCourseEngine(dom.courseModeSelect.value);
+
+    // 코스 변경 시 배경 미리보기 즉시 전환
+    dom.courseModeSelect.addEventListener('change', () => {
+      showCameraError('');
+      initCourseEngine(dom.courseModeSelect.value);
+    });
 
     // 모션캡쳐 컨트롤러 초기화
     const motion = new global.MotionController(dom.webcamVideo, dom.motionCanvas, {
@@ -127,12 +208,13 @@
       }
     });
 
-    // 키보드 상태 관리 (키보드 모드 및 비상 수동 조작)
+    // 키보드 상태 관리 (키보드 모드 및 비상 수동/후진 조작)
     const keys = {
       left: false,
       right: false,
       up: false,
-      down: false
+      down: false,
+      reverse: false
     };
     let keyboardSteer = 0;
 
@@ -141,11 +223,12 @@
       if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
       if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.up = true;
       if (e.code === 'ArrowDown' || e.code === 'KeyS') keys.down = true;
+      if (e.code === 'KeyR') keys.reverse = true;
 
       if (e.code === 'Escape' || e.code === 'KeyP') {
-        if (game.state === 'PLAYING') {
+        if (game && game.state === 'PLAYING') {
           pauseGame();
-        } else if (game.state === 'PAUSED') {
+        } else if (game && game.state === 'PAUSED') {
           resumeGame();
         }
       }
@@ -156,16 +239,17 @@
       if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
       if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.up = false;
       if (e.code === 'ArrowDown' || e.code === 'KeyS') keys.down = false;
+      if (e.code === 'KeyR') keys.reverse = false;
     });
 
     function getCombinedInput(dt) {
       const mode = dom.inputModeSelect.value;
-      const kbActive = keys.left || keys.right || keys.up || keys.down;
+      const kbActive = keys.left || keys.right || keys.up || keys.down || keys.reverse;
 
       const targetKbSteer = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
-      const steerRate = 6.5 * dt;
+      const steerRate = 5.5 * dt;
       if (targetKbSteer !== 0) {
-        keyboardSteer += (targetKbSteer - keyboardSteer) * Math.min(1, steerRate * 1.5);
+        keyboardSteer += (targetKbSteer - keyboardSteer) * Math.min(1, steerRate * 1.4);
       } else {
         keyboardSteer *= Math.max(0, 1 - steerRate * 1.8);
         if (Math.abs(keyboardSteer) < 0.01) keyboardSteer = 0;
@@ -174,13 +258,23 @@
       if (mode === 'keyboard' || kbActive) {
         return {
           steer: keyboardSteer,
-          steerDeg: keyboardSteer * 70,
+          steerDeg: keyboardSteer * 75,
           throttle: keys.up ? 1 : 0,
-          brake: keys.down ? 1 : 0
+          brake: keys.down ? 1 : 0,
+          reverse: keys.reverse,
+          autoAccel: false
         };
       }
 
-      return motion.getState();
+      const mState = motion.getState();
+      return {
+        steer: mState.steer,
+        steerDeg: mState.steerDeg,
+        throttle: mState.throttle,
+        brake: mState.brake,
+        reverse: false,
+        autoAccel: mode === 'motion_auto'
+      };
     }
 
     // UI 이벤트 연결
@@ -197,24 +291,28 @@
     });
 
     function pauseGame() {
+      if (!game) return;
       game.setPaused(true);
       sound.updateEngine(0, false);
       dom.pauseOverlay.classList.remove('hidden');
     }
 
     function resumeGame() {
+      if (!game) return;
       dom.pauseOverlay.classList.add('hidden');
       game.setPaused(false);
     }
 
     function returnToMenu() {
       motion.stop();
-      game.returnToMenu();
+      if (game) game.returnToMenu();
       sound.updateEngine(0, false);
 
       dom.hudTop.classList.add('hidden');
       dom.hudBottom.classList.add('hidden');
       dom.webcamPanel.classList.add('hidden');
+      dom.cityNavHud.classList.add('hidden');
+      dom.minimapPanel.classList.add('hidden');
       dom.pauseOverlay.classList.add('hidden');
       dom.gameoverOverlay.classList.add('hidden');
       dom.startOverlay.classList.remove('hidden');
@@ -227,12 +325,15 @@
 
     dom.btnRestart.addEventListener('click', () => {
       dom.gameoverOverlay.classList.add('hidden');
-      game.startNewRun();
+      if (game) game.startNewRun();
     });
 
     dom.btnStart.addEventListener('click', async () => {
       showCameraError('');
       sound.init();
+
+      const courseType = dom.courseModeSelect.value;
+      if (!initCourseEngine(courseType)) return;
 
       const mode = dom.inputModeSelect.value;
       motion.setControlMode(mode);
@@ -263,6 +364,10 @@
       dom.hudTop.classList.remove('hidden');
       dom.hudBottom.classList.remove('hidden');
 
+      const isCity = courseType === 'city';
+      dom.cityNavHud.classList.toggle('hidden', !isCity);
+      dom.minimapPanel.classList.toggle('hidden', !isCity);
+
       game.startNewRun();
     });
 
@@ -272,8 +377,10 @@
       const dt = (now - lastTime) / 1000;
       lastTime = now;
 
-      const input = getCombinedInput(Math.min(dt, 0.05));
-      game.update(dt, input);
+      if (game) {
+        const input = getCombinedInput(Math.min(dt, 0.05));
+        game.update(dt, input);
+      }
       requestAnimationFrame(mainLoop);
     }
 
