@@ -19,6 +19,7 @@
       navText: document.getElementById('nav-text'),
       sigRed: document.getElementById('sig-red'),
       sigYellow: document.getElementById('sig-yellow'),
+      sigLeft: document.getElementById('sig-left'),
       sigGreen: document.getElementById('sig-green'),
       sigLabel: document.getElementById('sig-label'),
 
@@ -96,16 +97,24 @@
       dom.navIcon.textContent = cityNav.icon;
       dom.navText.textContent = cityNav.text;
 
-      dom.sigRed.classList.toggle('on', cityNav.signal === 'RED');
-      dom.sigYellow.classList.toggle('on', cityNav.signal === 'YELLOW');
-      dom.sigGreen.classList.toggle('on', cityNav.signal === 'GREEN');
+      const sig = cityNav.signal;
+      dom.sigRed.classList.toggle('on', sig === 'RED');
+      dom.sigYellow.classList.toggle('on', sig === 'YELLOW');
+      dom.sigLeft.classList.toggle('on', sig === 'LEFT' || sig === 'STRAIGHT_LEFT');
+      dom.sigGreen.classList.toggle('on', sig === 'STRAIGHT' || sig === 'STRAIGHT_LEFT');
 
-      if (cityNav.signal === 'RED') {
-        dom.sigLabel.textContent = `적색 (${cityNav.signalDist}m)`;
-      } else if (cityNav.signal === 'YELLOW') {
-        dom.sigLabel.textContent = `황색 감속`;
-      } else if (cityNav.signal === 'GREEN') {
-        dom.sigLabel.textContent = `녹색 진행`;
+      if (sig === 'RED') {
+        dom.sigLabel.textContent = `적색 정지 (${cityNav.signalDist}m)`;
+      } else if (sig === 'YELLOW') {
+        dom.sigLabel.textContent = '황색 감속';
+      } else if (sig === 'STRAIGHT_LEFT') {
+        dom.sigLabel.textContent = '직좌 동시신호';
+      } else if (sig === 'LEFT') {
+        dom.sigLabel.textContent =
+          cityNav.missionType === 'STRAIGHT' ? '좌회전 전용 · 직진 대기' : '좌회전 신호 진행';
+      } else if (sig === 'STRAIGHT') {
+        dom.sigLabel.textContent =
+          cityNav.missionType === 'LEFT' ? '직진 신호 · 좌회전 대기' : '직진 녹색 진행';
       } else {
         dom.sigLabel.textContent = '주행 중';
       }

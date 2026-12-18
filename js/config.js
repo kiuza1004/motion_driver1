@@ -78,10 +78,12 @@
       STEER_RESPONSE_SPEED: 4.5,// 부드러운 앞바퀴 조향 추종 속도
       STEER_CURVE_POWER: 1.4,   // 미세 조향 비선형 곡선 (작은 기울기 정밀 제어)
 
-      // 신호등 주기 (초)
-      GREEN_SEC: 10.0,
-      YELLOW_SEC: 2.5,
-      ALL_RED_SEC: 1.2,
+      // 한국형 4구 신호등 주기 (초) - 분리신호(직진/좌회전) & 직좌 동시신호
+      STRAIGHT_SEC: 7.5,        // 분리신호: 직진 단독 시간
+      LEFT_SEC: 6.0,            // 분리신호: 좌회전 전용 시간
+      SIMUL_SEC: 10.5,          // 직좌 동시신호: 직진+좌회전 동시 시간
+      YELLOW_SEC: 2.0,          // 황색 전환 시간
+      ALL_RED_SEC: 1.2,         // 전적색 안전 간격
 
       // 점수 및 판정
       INITIAL_LIVES: 5,

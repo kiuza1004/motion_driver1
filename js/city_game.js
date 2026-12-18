@@ -80,7 +80,7 @@
       this.navMission = null;
       this.stoppedIntersections = new Set();
       this.violatedIntersections = new Set();
-      this.enteredGreenIntersections = new Set();
+      this.enteredSignalMap = new Map();
 
       this._initGridCoords();
       this._initThree();
@@ -151,11 +151,51 @@
       this.shared.headlightMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
       this.shared.taillightMat = new THREE.MeshBasicMaterial({ color: 0xdc2626 });
 
-      // 신호등 공유 재질 (켜짐 / 꺼짐)
+      // 한국형 4구 신호등 공유 재질 (적 / 황 / 좌회전 화살표 ⬅ / 녹 직진)
       this.shared.lampOffMat = new THREE.MeshBasicMaterial({ color: 0x1f2937 });
       this.shared.lampRedMat = new THREE.MeshBasicMaterial({ color: 0xff2a3c });
       this.shared.lampYellowMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
       this.shared.lampGreenMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+      this.shared.lampLeftOnMat = new THREE.MeshBasicMaterial({
+        map: this._createLeftArrowTexture(true)
+      });
+      this.shared.lampLeftOffMat = new THREE.MeshBasicMaterial({
+        map: this._createLeftArrowTexture(false)
+      });
+    }
+
+    _createLeftArrowTexture(isOn) {
+      const THREE = global.THREE;
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 128;
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = isOn ? '#052e16' : '#111827';
+      ctx.fillRect(0, 0, 128, 128);
+
+      // 원형 램프 배경
+      ctx.beginPath();
+      ctx.arc(64, 64, 58, 0, Math.PI * 2);
+      ctx.fillStyle = isOn ? '#064e3b' : '#1f2937';
+      ctx.fill();
+
+      // 선명한 좌회전 화살표(←)
+      ctx.fillStyle = isOn ? '#22ff66' : '#334155';
+      ctx.beginPath();
+      ctx.moveTo(22, 64);  // 화살촉 끝 (왼쪽)
+      ctx.lineTo(62, 28);
+      ctx.lineTo(62, 48);
+      ctx.lineTo(106, 48);
+      ctx.lineTo(106, 80);
+      ctx.lineTo(62, 80);
+      ctx.lineTo(62, 100);
+      ctx.closePath();
+      ctx.fill();
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
     }
 
     _buildCityWorld() {
@@ -260,7 +300,9 @@
       const stopLineGeoNS = new THREE.PlaneGeometry(halfRoad - 1.0, 0.55);
       const stopLineGeoEW = new THREE.PlaneGeometry(0.55, halfRoad - 1.0);
 
-      const cycleLen = (this.cfg.GREEN_SEC + this.cfg.YELLOW_SEC + this.cfg.ALL_RED_SEC) * 2;
+      const splitHalf =
+        this.cfg.STRAIGHT_SEC + this.cfg.YELLOW_SEC + this.cfg.LEFT_SEC + this.cfg.YELLOW_SEC + this.cfg.ALL_RED_SEC;
+      const simulHalf = this.cfg.SIMUL_SEC + this.cfg.YELLOW_SEC + this.cfg.ALL_RED_SEC;
 
       for (let ix = 0; ix < this.gridCoords.length; ix += 1) {
         for (let iz = 0; iz < this.gridCoords.length; iz += 1) {
@@ -307,7 +349,7 @@
           stopW.position.set(cx + stopOffset, 0.028, cz - halfRoad / 2);
           this.scene.add(stopW);
 
-          // 4방향 신호등 (한국식 교차로 건너편 우측 배치 -> 정지선에서 전방 시인성 확보)
+          // 4방향 한국형 4구 신호등 (교차로 건너편 우측 배치)
           const lights = {
             NS: [],
             EW: []
@@ -323,14 +365,19 @@
           const pedB = this._createPedestrian(cx + halfRoad + 2.2, cz, 'NS_WALK');
           this.pedestrians.push(pedA, pedB);
 
+          // 교차로마다 분리신호(직진/좌회전 별도)와 직좌 동시신호를 교차 배치
+          const signalPattern = (ix + iz) % 2 === 0 ? 'SPLIT' : 'SIMUL';
+          const cycleLen = (signalPattern === 'SPLIT' ? splitHalf : simulHalf) * 2;
+
           const intersection = {
             id: `${ix}_${iz}`,
             ix,
             iz,
             x: cx,
             z: cz,
+            signalPattern,
             phaseOffset: ((ix * 7 + iz * 11) % cycleLen),
-            nsSignal: 'GREEN',
+            nsSignal: 'RED',
             ewSignal: 'RED',
             lights,
             pedA,
@@ -358,33 +405,37 @@
         group.add(pole);
       }
 
-      // 넓은 24m 대로 편도 중앙 상공까지 뻗은 수평 암 + 3색 신호등 헤드
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.2, 0.2), poleMat);
-      arm.position.set(-3.7, 5.8, 0);
+      // 한국형 4구 신호등 헤드 ([적] [황] [⬅ 좌회전] [녹 직진])
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.22, 0.22), poleMat);
+      arm.position.set(-4.0, 5.85, 0);
       group.add(arm);
 
-      const housing = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.06, 0.48), housingMat);
-      housing.position.set(-5.6, 5.8, 0);
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.12, 0.48), housingMat);
+      housing.position.set(-5.7, 5.85, 0);
       group.add(housing);
 
-      const lampGeo = new THREE.CircleGeometry(0.34, 14);
+      const lampGeo = new THREE.CircleGeometry(0.35, 16);
       const redLamp = new THREE.Mesh(lampGeo, this.shared.lampOffMat);
-      redLamp.position.set(-6.5, 5.8, 0.26);
+      redLamp.position.set(-7.14, 5.85, 0.26);
       group.add(redLamp);
 
       const yellowLamp = new THREE.Mesh(lampGeo, this.shared.lampOffMat);
-      yellowLamp.position.set(-5.6, 5.8, 0.26);
+      yellowLamp.position.set(-6.18, 5.85, 0.26);
       group.add(yellowLamp);
 
+      const leftLamp = new THREE.Mesh(lampGeo, this.shared.lampLeftOffMat);
+      leftLamp.position.set(-5.22, 5.85, 0.26);
+      group.add(leftLamp);
+
       const greenLamp = new THREE.Mesh(lampGeo, this.shared.lampOffMat);
-      greenLamp.position.set(-4.7, 5.8, 0.26);
+      greenLamp.position.set(-4.26, 5.85, 0.26);
       group.add(greenLamp);
 
       group.position.set(x, 0, z);
       group.rotation.y = rotY;
       this.scene.add(group);
 
-      return { redLamp, yellowLamp, greenLamp };
+      return { redLamp, yellowLamp, leftLamp, greenLamp };
     }
 
     _createPedestrian(baseX, baseZ, walkType) {
@@ -828,7 +879,7 @@
       this.shakeTimer = 0;
       this.stoppedIntersections.clear();
       this.violatedIntersections.clear();
-      this.enteredGreenIntersections.clear();
+      this.enteredSignalMap.clear();
 
       this._spawnAiCars();
       this._resetPlayerPose();
@@ -1014,29 +1065,43 @@
       this._emitHud(input.steerDeg, isThrottling ? 1 : 0, isBraking ? 1 : 0);
     }
 
+    _evalAxisPhase(localTime, pattern) {
+      const y = this.cfg.YELLOW_SEC;
+      if (pattern === 'SPLIT') {
+        // 직진 단독 -> 황색 -> 좌회전 전용 -> 황색 -> 전적색
+        const s = this.cfg.STRAIGHT_SEC;
+        const l = this.cfg.LEFT_SEC;
+        if (localTime < s) return 'STRAIGHT';
+        if (localTime < s + y) return 'YELLOW';
+        if (localTime < s + y + l) return 'LEFT';
+        if (localTime < s + y + l + y) return 'YELLOW';
+        return 'RED';
+      }
+      // 직좌 동시신호 -> 황색 -> 전적색
+      const sim = this.cfg.SIMUL_SEC;
+      if (localTime < sim) return 'STRAIGHT_LEFT';
+      if (localTime < sim + y) return 'YELLOW';
+      return 'RED';
+    }
+
     _updateTrafficLights() {
-      const g = this.cfg.GREEN_SEC;
       const y = this.cfg.YELLOW_SEC;
       const r = this.cfg.ALL_RED_SEC;
-      const halfCycle = g + y + r;
-      const fullCycle = halfCycle * 2;
+      const splitHalf = this.cfg.STRAIGHT_SEC + y + this.cfg.LEFT_SEC + y + r;
+      const simulHalf = this.cfg.SIMUL_SEC + y + r;
 
       for (let i = 0; i < this.intersections.length; i += 1) {
         const inter = this.intersections[i];
+        const halfCycle = inter.signalPattern === 'SPLIT' ? splitHalf : simulHalf;
+        const fullCycle = halfCycle * 2;
         const t = (this.simTime + inter.phaseOffset) % fullCycle;
 
         let ns = 'RED';
         let ew = 'RED';
-        if (t < g) {
-          ns = 'GREEN';
-        } else if (t < g + y) {
-          ns = 'YELLOW';
-        } else if (t < halfCycle) {
-          ns = 'RED';
-        } else if (t < halfCycle + g) {
-          ew = 'GREEN';
-        } else if (t < halfCycle + g + y) {
-          ew = 'YELLOW';
+        if (t < halfCycle) {
+          ns = this._evalAxisPhase(t, inter.signalPattern);
+        } else {
+          ew = this._evalAxisPhase(t - halfCycle, inter.signalPattern);
         }
 
         if (inter.nsSignal !== ns) {
@@ -1051,11 +1116,17 @@
     }
 
     _applyLightVisual(lightGroupList, signal) {
+      const isRed = signal === 'RED';
+      const isYellow = signal === 'YELLOW';
+      const isLeft = signal === 'LEFT' || signal === 'STRAIGHT_LEFT';
+      const isGreen = signal === 'STRAIGHT' || signal === 'STRAIGHT_LEFT';
+
       for (let i = 0; i < lightGroupList.length; i += 1) {
         const l = lightGroupList[i];
-        l.redLamp.material = signal === 'RED' ? this.shared.lampRedMat : this.shared.lampOffMat;
-        l.yellowLamp.material = signal === 'YELLOW' ? this.shared.lampYellowMat : this.shared.lampOffMat;
-        l.greenLamp.material = signal === 'GREEN' ? this.shared.lampGreenMat : this.shared.lampOffMat;
+        l.redLamp.material = isRed ? this.shared.lampRedMat : this.shared.lampOffMat;
+        l.yellowLamp.material = isYellow ? this.shared.lampYellowMat : this.shared.lampOffMat;
+        l.leftLamp.material = isLeft ? this.shared.lampLeftOnMat : this.shared.lampLeftOffMat;
+        l.greenLamp.material = isGreen ? this.shared.lampGreenMat : this.shared.lampOffMat;
       }
     }
 
@@ -1111,7 +1182,8 @@
 
           if (lateralDist < halfRoad - 0.5 && forwardDist > halfRoad + 3.5 && forwardDist < halfRoad + 12.0) {
             const sig = dir.axis === 'NS' ? inter.nsSignal : inter.ewSignal;
-            if (sig !== 'GREEN') {
+            const canGoStraight = sig === 'STRAIGHT' || sig === 'STRAIGHT_LEFT';
+            if (!canGoStraight) {
               mustStop = true;
               break;
             }
@@ -1243,13 +1315,21 @@
         if (dist > halfRoad + 26) {
           this.stoppedIntersections.delete(inter.id);
           this.violatedIntersections.delete(inter.id);
-          this.enteredGreenIntersections.delete(inter.id);
+          this.enteredSignalMap.delete(inter.id);
           continue;
         }
 
-        // 1. 적색 신호 정지선 안전 정차 보너스
+        // 현재 미션 방향 기준으로 대기해야 하는 신호인지 판별
+        const isMissionInter = this.navMission && this.navMission.intersection.id === inter.id;
+        const missionType = isMissionInter ? this.navMission.type : null;
+        const mustWaitForSignal =
+          mySignal === 'RED' ||
+          (missionType === 'LEFT' && mySignal === 'STRAIGHT') ||
+          (missionType === 'STRAIGHT' && mySignal === 'LEFT');
+
+        // 1. 적색 또는 대기 신호 정지선 안전 정차 보너스
         if (
-          mySignal === 'RED' &&
+          mustWaitForSignal &&
           lateralDist < halfRoad + 0.5 &&
           forwardDist >= halfRoad + 2.0 &&
           forwardDist <= halfRoad + 13.0 &&
@@ -1263,17 +1343,18 @@
           }
         }
 
-        // 2. 녹색/황색일 때 정상 진입 기록
-        if (dist < halfRoad + 1.5 && (mySignal === 'GREEN' || mySignal === 'YELLOW')) {
-          this.enteredGreenIntersections.add(inter.id);
+        // 2. 사거리 진입 시점의 신호 상태 기록
+        if (dist < halfRoad + 1.5 && !this.enteredSignalMap.has(inter.id)) {
+          this.enteredSignalMap.set(inter.id, mySignal);
         }
 
-        // 3. 적색 신호 위반 판정
+        const enteredSig = this.enteredSignalMap.get(inter.id) || mySignal;
+
+        // 3. 적색 신호 진입 위반 판정
         if (
           dist < halfRoad - 1.5 &&
-          mySignal === 'RED' &&
+          enteredSig === 'RED' &&
           this.speed > 1.2 &&
-          !this.enteredGreenIntersections.has(inter.id) &&
           !this.violatedIntersections.has(inter.id) &&
           this.signalCooldown <= 0
         ) {
@@ -1284,7 +1365,7 @@
         }
       }
 
-      // 4. 네비게이션 좌회전/우회전/직진 미션 완료 체크
+      // 4. 네비게이션 좌회전/우회전/직진 미션 완료 및 좌회전/직진 전용 신호 준수 체크
       if (this.navMission) {
         const mInter = this.navMission.intersection;
         const mDist = Math.hypot(mInter.x - this.carX, mInter.z - this.carZ);
@@ -1301,9 +1382,25 @@
           const yawDiff = Math.abs(normalizeAngle(this.carYaw - exitDir.yaw));
 
           if (alongExit > halfRoad + 3.5 && yawDiff < 0.72) {
-            this.score += this.cfg.TURN_BONUS;
-            if (typeof this.callbacks.onMissionComplete === 'function') {
-              this.callbacks.onMissionComplete(this.navMission.label, this.cfg.TURN_BONUS);
+            const entrySig = this.enteredSignalMap.get(mInter.id);
+            const illegalLeft =
+              this.navMission.type === 'LEFT' && entrySig === 'STRAIGHT';
+            const illegalStraight =
+              this.navMission.type === 'STRAIGHT' && entrySig === 'LEFT';
+
+            if (illegalLeft && !this.violatedIntersections.has(mInter.id)) {
+              this.violatedIntersections.add(mInter.id);
+              this.score = Math.max(0, this.score - this.cfg.SIGNAL_PENALTY);
+              this._applyPenaltyLife('좌회전 신호 위반! ⬅ 좌회전 불을 확인하세요');
+            } else if (illegalStraight && !this.violatedIntersections.has(mInter.id)) {
+              this.violatedIntersections.add(mInter.id);
+              this.score = Math.max(0, this.score - this.cfg.SIGNAL_PENALTY);
+              this._applyPenaltyLife('직진 신호 위반! 직진 녹색 불을 확인하세요');
+            } else {
+              this.score += this.cfg.TURN_BONUS;
+              if (typeof this.callbacks.onMissionComplete === 'function') {
+                this.callbacks.onMissionComplete(this.navMission.label, this.cfg.TURN_BONUS);
+              }
             }
             this._assignNextMission(this.navMission.nextIx, this.navMission.nextIz, this.navMission.exitDirIdx);
           } else if (mDist > halfRoad + 22) {
@@ -1425,6 +1522,7 @@
           minDist = forwardDist;
           nearest = {
             signal: headingDir.axis === 'NS' ? inter.nsSignal : inter.ewSignal,
+            pattern: inter.signalPattern,
             distance: Math.max(0, Math.round(forwardDist - (halfRoad + 4.8)))
           };
         }
@@ -1470,7 +1568,9 @@
         cityNav: {
           icon: navIcon,
           text: navText,
+          missionType: this.navMission ? this.navMission.type : null,
           signal: signalInfo ? signalInfo.signal : null,
+          signalPattern: signalInfo ? signalInfo.pattern : null,
           signalDist: signalInfo ? signalInfo.distance : null
         }
       });
@@ -1510,7 +1610,13 @@
       // 사거리 신호 상태 표시 (NS 기준 색)
       this.intersections.forEach((inter) => {
         ctx.fillStyle =
-          inter.nsSignal === 'GREEN' ? '#22c55e' : inter.nsSignal === 'YELLOW' ? '#facc15' : '#ef4444';
+          inter.nsSignal === 'STRAIGHT_LEFT' || inter.nsSignal === 'STRAIGHT'
+            ? '#22c55e'
+            : inter.nsSignal === 'LEFT'
+              ? '#14b8a6'
+              : inter.nsSignal === 'YELLOW'
+                ? '#facc15'
+                : '#ef4444';
         ctx.beginPath();
         ctx.arc(toMx(inter.x), toMy(inter.z), 2.5, 0, Math.PI * 2);
         ctx.fill();
