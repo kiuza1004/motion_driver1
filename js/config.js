@@ -11,13 +11,16 @@
     LANE_CENTERS: [-7.8, -2.6, 2.6, 7.8],
     MAX_PLAYER_X: 9.4,
 
-    // 차량 주행 물리 (m/s 기준, 표시 시 km/h 변환)
+    // 차량 주행 물리 (m/s 기준, 표시 시 km/h 변환 - 부드러운 가감속)
     MIN_SPEED: 8,
-    CRUISE_SPEED: 26,
-    MAX_SPEED: 62,
-    ACCEL_RATE: 22,
-    BRAKE_RATE: 38,
-    COAST_DECEL: 7,
+    CRUISE_SPEED: 24,
+    MAX_SPEED: 58,
+    ACCEL_RATE: 8.5,
+    BRAKE_RATE: 14.0,
+    COAST_DECEL: 3.0,
+    PEDAL_RAMP_UP: 1.5,
+    PEDAL_RAMP_DOWN: 2.4,
+    ACCEL_SMOOTH_RATE: 3.6,
     LATERAL_SPEED: 13.5,
     SPEED_TO_KMH: 3.6,
 
@@ -39,7 +42,8 @@
       DEADZONE_DEG: 4.5,        // 양손 모드 손 떨림 무시 데드존(도)
       ONE_HAND_MAX_OFFSET: 0.28,// 한손 모드 화면 중앙 기준 최대 좌우 이동 비율
       ONE_HAND_DEADZONE: 0.038, // 한손 모드 중앙 직진 데드존 비율
-      EMA_ALPHA: 0.28,          // 지수이동평균 평활화 계수 (0~1)
+      EMA_ALPHA: 0.24,          // 조향 지수이동평균 평활화 계수 (0~1)
+      PEDAL_EMA_ALPHA: 0.14,    // 가속/브레이크 페달 부드러운 평활화 계수 (급발진·급정지 방지)
       GRIP_FIST_RATIO: 1.38,    // 주먹 판정 임계 비율
       GRIP_OPEN_RATIO: 1.62,    // 손바닥 펼침 판정 임계 비율
       LOST_HAND_GRACE_MS: 450,  // 손 이탈 시 감속 전 유예 시간(ms)
@@ -59,17 +63,20 @@
       SIDEWALK_WIDTH: 6.0,      // 넓은 보행자 인도 폭 (m)
       CURB_HEIGHT: 0.22,        // 인도 경계석 높이 (m)
 
-      // 정밀 주행 차량 물리 (m/s, 1 m/s = 3.6 km/h)
-      MAX_SPEED: 16.8,          // 약 60 km/h (도심 주행 속도)
-      AUTO_CRUISE_SPEED: 10.5,  // 자동 가속 모드 순항 속도 (약 38 km/h)
-      REVERSE_MAX_SPEED: -4.5,  // 후진 최고 속도 (약 -16 km/h)
-      ACCEL_RATE: 6.2,          // 부드러운 가속도
-      BRAKE_RATE: 14.5,         // 확실한 정차 제동력
-      COAST_DRAG: 2.8,          // 페달 뗄 때 자연 감속
+      // 정밀 주행 차량 물리 (m/s, 1 m/s = 3.6 km/h - 급발진/급정지 없는 부드러운 세팅)
+      MAX_SPEED: 16.2,          // 약 58 km/h (도심 주행 속도)
+      AUTO_CRUISE_SPEED: 9.8,   // 자동 서행 순항 속도 (약 35 km/h)
+      REVERSE_MAX_SPEED: -3.6,  // 후진 최고 속도 (약 -13 km/h)
+      ACCEL_RATE: 2.9,          // 부드러운 도심 가속도
+      BRAKE_RATE: 5.4,          // 부드러운 도심 제동력 (급정지 방지)
+      COAST_DRAG: 1.15,         // 페달 뗄 때 자연스러운 탄력 감속
+      PEDAL_RAMP_UP: 1.35,      // 페달 밟힘 점진 상승 속도
+      PEDAL_RAMP_DOWN: 2.4,     // 페달 해제 복귀 속도
+      ACCEL_SMOOTH_RATE: 3.2,   // 가속도 변화율(Jerk) 제한 필터 계수
       WHEELBASE: 2.8,           // 축거 (m)
       MAX_WHEEL_ANGLE_RAD: 0.64,// 최대 앞바퀴 조향각 (~36.7도, 90도 회전 최적화)
-      STEER_RESPONSE_SPEED: 5.5,// 앞바퀴 조향 추종 속도
-      STEER_CURVE_POWER: 1.35,  // 미세 조향 비선형 곡선 (작은 기울기 정밀 제어)
+      STEER_RESPONSE_SPEED: 4.5,// 부드러운 앞바퀴 조향 추종 속도
+      STEER_CURVE_POWER: 1.4,   // 미세 조향 비선형 곡선 (작은 기울기 정밀 제어)
 
       // 신호등 주기 (초)
       GREEN_SEC: 10.0,

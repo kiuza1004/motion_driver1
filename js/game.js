@@ -29,6 +29,9 @@
       // 런타임 상태
       this.state = 'MENU'; // 'MENU' | 'PLAYING' | 'PAUSED' | 'GAMEOVER'
       this.speed = this.cfg.CRUISE_SPEED;
+      this.currentAccel = 0;
+      this.smoothThrottle = 0;
+      this.smoothBrake = 0;
       this.playerX = 0;
       this.score = 0;
       this.distance = 0;
@@ -378,6 +381,9 @@
     startNewRun() {
       this._clearDynamicEntities();
       this.speed = this.cfg.CRUISE_SPEED;
+      this.currentAccel = 0;
+      this.smoothThrottle = 0;
+      this.smoothBrake = 0;
       this.playerX = 0;
       this.score = 0;
       this.distance = 0;
@@ -429,22 +435,43 @@
         return;
       }
 
-      // 1. 속도 물리 갱신
-      if (input.brake > 0.1) {
-        this.speed -= this.cfg.BRAKE_RATE * input.brake * clampedDt;
-      } else if (input.throttle > 0.1) {
-        this.speed += this.cfg.ACCEL_RATE * input.throttle * clampedDt;
-      } else {
-        if (this.speed > this.cfg.CRUISE_SPEED) {
-          this.speed = Math.max(this.cfg.CRUISE_SPEED, this.speed - this.cfg.COAST_DECEL * clampedDt);
-        } else if (this.speed < this.cfg.CRUISE_SPEED) {
-          this.speed = Math.min(this.cfg.CRUISE_SPEED, this.speed + this.cfg.COAST_DECEL * 0.8 * clampedDt);
-        }
+      // 1. 부드러운 페달 램프 및 가속도 변화율(Jerk) 제한 물리 갱신
+      const rawThrottle = Math.max(0, Math.min(1, input.throttle || 0));
+      const rawBrake = Math.max(0, Math.min(1, input.brake || 0));
+      const rampUp = this.cfg.PEDAL_RAMP_UP || 1.5;
+      const rampDown = this.cfg.PEDAL_RAMP_DOWN || 2.4;
+
+      const stepPedal = (cur, target) => {
+        const rate = target > cur ? rampUp : rampDown;
+        const delta = target - cur;
+        const maxStep = rate * clampedDt;
+        if (Math.abs(delta) <= maxStep) return target;
+        return cur + Math.sign(delta) * maxStep;
+      };
+
+      this.smoothThrottle = stepPedal(this.smoothThrottle, rawBrake > 0.12 ? 0 : rawThrottle);
+      this.smoothBrake = stepPedal(this.smoothBrake, rawBrake);
+
+      let targetAccel = 0;
+      if (this.smoothBrake > 0.05) {
+        const minEase = 0.4 + 0.6 * Math.min(1, Math.max(0, this.speed - this.cfg.MIN_SPEED) / 10);
+        targetAccel = -this.cfg.BRAKE_RATE * this.smoothBrake * minEase;
+      } else if (this.smoothThrottle > 0.05) {
+        const topEase = Math.min(1, Math.max(0.15, (this.cfg.MAX_SPEED - this.speed) / 10));
+        targetAccel = this.cfg.ACCEL_RATE * this.smoothThrottle * topEase;
+      } else if (this.speed > this.cfg.CRUISE_SPEED) {
+        targetAccel = -Math.min(this.cfg.COAST_DECEL, (this.speed - this.cfg.CRUISE_SPEED) * 0.9);
+      } else if (this.speed < this.cfg.CRUISE_SPEED) {
+        targetAccel = Math.min(this.cfg.COAST_DECEL * 0.65, (this.cfg.CRUISE_SPEED - this.speed) * 0.9);
       }
+
+      const jerkAlpha = Math.min(1, (this.cfg.ACCEL_SMOOTH_RATE || 3.6) * clampedDt);
+      this.currentAccel += (targetAccel - this.currentAccel) * jerkAlpha;
+      this.speed += this.currentAccel * clampedDt;
       this.speed = Math.max(this.cfg.MIN_SPEED, Math.min(this.cfg.MAX_SPEED, this.speed));
 
       // 브레이크등 점등 효과
-      this.brakeLightMat.color.setHex(input.brake > 0.1 ? 0xff1e42 : 0x7f1d1d);
+      this.brakeLightMat.color.setHex(this.smoothBrake > 0.1 ? 0xff1e42 : 0x7f1d1d);
 
       // 2. 좌우 조향 물리
       const speedFactor = 0.65 + (this.speed / this.cfg.MAX_SPEED) * 0.55;

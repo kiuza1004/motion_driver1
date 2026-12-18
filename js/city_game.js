@@ -61,6 +61,10 @@
       this.carZ = 0;
       this.carYaw = 0;
       this.speed = 0;
+      this.currentAccel = 0;
+      this.smoothThrottle = 0;
+      this.smoothBrake = 0;
+      this.smoothReverse = 0;
       this.currentWheelAngle = 0;
       this.score = 0;
       this.distance = 0;
@@ -754,6 +758,10 @@
       this.carZ = this.gridCoords[2] - 28;
       this.carYaw = 0; // 북쪽(-Z)
       this.speed = 0;
+      this.currentAccel = 0;
+      this.smoothThrottle = 0;
+      this.smoothBrake = 0;
+      this.smoothReverse = 0;
       this.currentWheelAngle = 0;
 
       this.playerCar.visible = true;
@@ -861,34 +869,82 @@
         return;
       }
 
-      // 1. 정밀 가속 / 브레이크 / 완전 정차 / 후진 물리
-      const isBraking = input.brake > 0.1;
-      const isReversing = Boolean(input.reverse);
-      const isThrottling = input.throttle > 0.1 && !isBraking;
+      // 1. 부드러운 페달 램프 + Jerk(가속도 변화율) 제한으로 급발진·급가속·급정지 차단
+      const rawThrottle = Math.max(0, Math.min(1, input.throttle || 0));
+      const rawBrake = Math.max(0, Math.min(1, input.brake || 0));
+      const rawReverse = input.reverse ? 1 : 0;
 
+      const rampUp = this.cfg.PEDAL_RAMP_UP || 1.35;
+      const rampDown = this.cfg.PEDAL_RAMP_DOWN || 2.4;
+
+      const stepPedal = (cur, target) => {
+        const rate = target > cur ? rampUp : rampDown;
+        const delta = target - cur;
+        const maxStep = rate * clampedDt;
+        if (Math.abs(delta) <= maxStep) return target;
+        return cur + Math.sign(delta) * maxStep;
+      };
+
+      this.smoothThrottle = stepPedal(this.smoothThrottle, rawBrake > 0.12 ? 0 : rawThrottle);
+      this.smoothBrake = stepPedal(this.smoothBrake, rawBrake);
+      this.smoothReverse = stepPedal(this.smoothReverse, rawBrake > 0.12 ? 0 : rawReverse);
+
+      const isBraking = this.smoothBrake > 0.05;
+      const isReversing = this.smoothReverse > 0.05;
+      const isThrottling = this.smoothThrottle > 0.05 && !isBraking;
+
+      let targetAccel = 0;
       if (isBraking) {
-        if (this.speed > 0) {
-          this.speed = Math.max(0, this.speed - this.cfg.BRAKE_RATE * input.brake * clampedDt);
-        } else if (this.speed < 0) {
-          this.speed = Math.min(0, this.speed + this.cfg.BRAKE_RATE * input.brake * clampedDt);
+        // 정차 직전(10 km/h 이하) 제동력을 부드럽게 풀어 급정지 충격 방지 (Soft-Stop)
+        const absSpd = Math.abs(this.speed);
+        const stopEase = 0.36 + 0.64 * Math.min(1, absSpd / 3.2);
+        if (absSpd > 0.03) {
+          targetAccel = -Math.sign(this.speed) * this.cfg.BRAKE_RATE * this.smoothBrake * stopEase;
+        } else {
+          this.speed = 0;
+          this.currentAccel = 0;
         }
       } else if (isReversing) {
-        this.speed = Math.max(this.cfg.REVERSE_MAX_SPEED, this.speed - this.cfg.ACCEL_RATE * 0.8 * clampedDt);
+        if (this.speed > this.cfg.REVERSE_MAX_SPEED) {
+          const revEase = 0.5 + 0.5 * Math.min(1, Math.abs(this.speed) / 2.0);
+          targetAccel = -this.cfg.ACCEL_RATE * 0.72 * this.smoothReverse * revEase;
+        }
       } else if (isThrottling) {
         const targetMax = input.autoAccel ? this.cfg.AUTO_CRUISE_SPEED : this.cfg.MAX_SPEED;
         if (this.speed < targetMax) {
-          this.speed = Math.min(targetMax, this.speed + this.cfg.ACCEL_RATE * input.throttle * clampedDt);
-        } else {
-          this.speed = Math.max(targetMax, this.speed - this.cfg.COAST_DRAG * clampedDt);
+          // 0~12 km/h 출발 구간 급발진 방지(Soft-Launch) + 최고 속도 부근 점진 감쇠
+          const launchEase = 0.45 + 0.55 * Math.min(1, Math.max(0, this.speed) / 3.5);
+          const topEase = Math.min(1, Math.max(0.12, (targetMax - this.speed) / 3.5));
+          targetAccel = this.cfg.ACCEL_RATE * this.smoothThrottle * launchEase * topEase;
+        } else if (this.speed > targetMax) {
+          targetAccel = -this.cfg.COAST_DRAG;
         }
       } else {
-        // 탄력 감속 -> 완전 정차
-        if (this.speed > 0) {
-          this.speed = Math.max(0, this.speed - this.cfg.COAST_DRAG * clampedDt);
-        } else if (this.speed < 0) {
-          this.speed = Math.min(0, this.speed + this.cfg.COAST_DRAG * 1.4 * clampedDt);
+        // 페달 해제 시 완만한 탄력 감속 -> 0 km/h 부드러운 정지
+        const absSpd = Math.abs(this.speed);
+        if (absSpd > 0.03) {
+          const coastEase = 0.4 + 0.6 * Math.min(1, absSpd / 2.5);
+          targetAccel = -Math.sign(this.speed) * this.cfg.COAST_DRAG * coastEase;
+        } else {
+          this.speed = 0;
+          this.currentAccel = 0;
         }
       }
+
+      // 가속도 자체를 부드럽게 보간해 급격한 차체 울컥거림(Jerk) 제거
+      const jerkAlpha = Math.min(1, (this.cfg.ACCEL_SMOOTH_RATE || 3.2) * clampedDt);
+      this.currentAccel += (targetAccel - this.currentAccel) * jerkAlpha;
+
+      const prevSpeed = this.speed;
+      this.speed += this.currentAccel * clampedDt;
+
+      // 제동/탄력 감속 시 0을 넘어 역주행하지 않도록 깔끔하게 정차 고정
+      if ((isBraking || (!isThrottling && !isReversing)) && prevSpeed * this.speed < 0) {
+        this.speed = 0;
+        this.currentAccel = 0;
+      }
+
+      this.speed = Math.max(this.cfg.REVERSE_MAX_SPEED, Math.min(this.cfg.MAX_SPEED, this.speed));
 
       // 2. 미세 조향 비선형 곡선 + Bicycle 모델 회전
       const rawSteer = Math.max(-1, Math.min(1, input.steer || 0));
@@ -1154,8 +1210,9 @@
           this.carZ = nearZ + Math.sign(dz) * halfDrivable;
         }
 
-        this.speed *= 0.55;
-        this.shakeTimer = Math.max(this.shakeTimer, 0.22);
+        this.speed *= 0.82;
+        this.currentAccel = 0;
+        this.shakeTimer = Math.max(this.shakeTimer, 0.16);
 
         if (this.curbCooldown <= 0 && Math.abs(this.speed) > 0.6) {
           this.curbCooldown = 1.6;

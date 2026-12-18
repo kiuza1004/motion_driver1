@@ -74,16 +74,18 @@
       const elapsed = now - this.state.lastValidTime;
       const requiredHands = this.handMode === 'one_hand' ? 1 : 2;
 
-      // 필요한 손이 시야에서 벗어나면 유예 시간 후 서서히 중립 복귀
+      // 필요한 손이 시야에서 벗어나면 유예 시간 후 서서히 중립 복귀 (급정지/급변 방지)
       if (this.state.handsDetected < requiredHands && elapsed > this.config.LOST_HAND_GRACE_MS) {
-        this.state.steer *= 0.88;
-        this.state.steerDeg *= 0.88;
+        this.state.steer *= 0.90;
+        this.state.steerDeg *= 0.90;
+        this.state.throttle *= 0.88;
+        this.state.brake *= 0.88;
         if (Math.abs(this.state.steer) < 0.01) {
           this.state.steer = 0;
           this.state.steerDeg = 0;
         }
-        this.state.throttle = 0;
-        this.state.brake = 0;
+        if (this.state.throttle < 0.01) this.state.throttle = 0;
+        if (this.state.brake < 0.01) this.state.brake = 0;
       }
 
       return {
@@ -296,32 +298,45 @@
 
       const isOpen = hand.pose === 'OPEN';
       const isFist = hand.pose === 'FIST';
+      const pedalAlpha = this.config.PEDAL_EMA_ALPHA || 0.14;
+
+      // 손가락 쥐기/펼침 정도에 비례한 연속 목표 페달 값 계산 (급발진/급정지 완화)
+      const fistStrength = Math.max(
+        0,
+        Math.min(1, (this.config.GRIP_FIST_RATIO - hand.openRatio) / 0.35 + 0.35)
+      );
+      const openStrength = Math.max(
+        0,
+        Math.min(1, (hand.openRatio - this.config.GRIP_OPEN_RATIO) / 0.35 + 0.35)
+      );
+
+      let targetThrottle = 0;
+      let targetBrake = 0;
 
       if (this.controlMode === 'motion_auto') {
         if (isOpen) {
-          this.state.throttle = 0;
-          this.state.brake = 1;
-          this.state.gestureText = '한손 브레이크 · 정차 (손 펼침)';
+          targetBrake = openStrength;
+          this.state.gestureText = '한손 부드러운 감속 · 정차 (손 펼침)';
         } else {
-          this.state.throttle = 1;
-          this.state.brake = 0;
-          this.state.gestureText = '한손 자동 주행 (좌우 이동=조향)';
+          targetThrottle = 0.85;
+          this.state.gestureText = '한손 자동 서행 (좌우 이동=조향)';
         }
       } else {
         if (isOpen) {
-          this.state.throttle = 0;
-          this.state.brake = 1;
-          this.state.gestureText = '한손 브레이크 · 정차 (손 펼침)';
+          targetBrake = openStrength;
+          this.state.gestureText = '한손 부드러운 감속 · 정차 (손 펼침)';
         } else if (isFist) {
-          this.state.throttle = 1;
-          this.state.brake = 0;
-          this.state.gestureText = '한손 가속 (주먹 쥐고 좌우 조향)';
+          targetThrottle = fistStrength;
+          this.state.gestureText = '한손 부드러운 가속 (주먹 쥐기)';
         } else {
-          this.state.throttle = 0;
-          this.state.brake = 0;
           this.state.gestureText = '한손 탄력 주행 (주먹=가속 / 펼침=정차)';
         }
       }
+
+      this.state.throttle += (targetThrottle - this.state.throttle) * pedalAlpha;
+      this.state.brake += (targetBrake - this.state.brake) * pedalAlpha;
+      if (this.state.throttle < 0.01) this.state.throttle = 0;
+      if (this.state.brake < 0.01) this.state.brake = 0;
     }
 
     _updateControlsFromTwoHands(leftHand, rightHand) {
@@ -343,38 +358,50 @@
 
       // EMA 지수이동평균으로 떨림 제거
       const alpha = this.config.EMA_ALPHA;
+      const pedalAlpha = this.config.PEDAL_EMA_ALPHA || 0.14;
       this.state.steer = this.state.steer + (targetSteer - this.state.steer) * alpha;
       this.state.steerDeg = this.state.steerDeg + (targetSteerDeg - this.state.steerDeg) * alpha;
       this.state.lastValidTime = performance.now();
 
       const bothOpen = leftHand.pose === 'OPEN' && rightHand.pose === 'OPEN';
       const anyFist = leftHand.pose === 'FIST' || rightHand.pose === 'FIST';
+      const avgOpenRatio = (leftHand.openRatio + rightHand.openRatio) * 0.5;
+      const fistStrength = Math.max(
+        0,
+        Math.min(1, (this.config.GRIP_FIST_RATIO - avgOpenRatio) / 0.35 + 0.4)
+      );
+      const openStrength = Math.max(
+        0,
+        Math.min(1, (avgOpenRatio - this.config.GRIP_OPEN_RATIO) / 0.35 + 0.35)
+      );
+
+      let targetThrottle = 0;
+      let targetBrake = 0;
 
       if (this.controlMode === 'motion_auto') {
         if (bothOpen) {
-          this.state.throttle = 0;
-          this.state.brake = 1;
-          this.state.gestureText = '양손 브레이크 · 정차 (양손 펼침)';
+          targetBrake = openStrength;
+          this.state.gestureText = '양손 부드러운 감속 · 정차 (양손 펼침)';
         } else {
-          this.state.throttle = 1;
-          this.state.brake = 0;
-          this.state.gestureText = '양손 자동 주행 중';
+          targetThrottle = 0.85;
+          this.state.gestureText = '양손 자동 서행 주행 중';
         }
       } else {
         if (bothOpen) {
-          this.state.throttle = 0;
-          this.state.brake = 1;
-          this.state.gestureText = '양손 브레이크 · 정차 (양손 펼침)';
+          targetBrake = openStrength;
+          this.state.gestureText = '양손 부드러운 감속 · 정차 (양손 펼침)';
         } else if (anyFist) {
-          this.state.throttle = 1;
-          this.state.brake = 0;
-          this.state.gestureText = '양손 가속 중 (핸들 쥐기)';
+          targetThrottle = fistStrength;
+          this.state.gestureText = '양손 부드러운 가속 (핸들 쥐기)';
         } else {
-          this.state.throttle = 0;
-          this.state.brake = 0;
           this.state.gestureText = '양손 탄력 주행 (주먹=가속 / 펼침=정차)';
         }
       }
+
+      this.state.throttle += (targetThrottle - this.state.throttle) * pedalAlpha;
+      this.state.brake += (targetBrake - this.state.brake) * pedalAlpha;
+      if (this.state.throttle < 0.01) this.state.throttle = 0;
+      if (this.state.brake < 0.01) this.state.brake = 0;
     }
 
     _drawPreview(videoImage, handsData) {
