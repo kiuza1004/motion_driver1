@@ -56,7 +56,9 @@
       sensitivityValue: document.getElementById('sensitivity-value'),
 
       btnStart: document.getElementById('btn-start'),
+      btnBgm: document.getElementById('btn-bgm'),
       btnMute: document.getElementById('btn-mute'),
+      btnRecenter: document.getElementById('btn-recenter'),
       btnPause: document.getElementById('btn-pause'),
       btnResume: document.getElementById('btn-resume'),
       btnQuit: document.getElementById('btn-quit'),
@@ -170,6 +172,7 @@
         },
         onGameOver: (stats) => {
           sound.updateEngine(0, false);
+          sound.stopBgm();
           dom.finalScore.textContent = stats.score.toLocaleString();
           dom.finalDistance.textContent = `${stats.distance.toLocaleString()} m`;
           dom.finalBest.textContent = stats.bestScore.toLocaleString();
@@ -257,6 +260,13 @@
       if (e.code === 'ArrowDown' || e.code === 'KeyS') keys.down = true;
       if (e.code === 'KeyR') keys.reverse = true;
 
+      if (e.code === 'KeyC' && game && game.state === 'PLAYING') {
+        if (dom.handModeSelect.value === 'one_hand') {
+          motion.resetOneHandAnchor();
+          showToast('한손 핸들 중앙 기준점을 재설정했습니다');
+        }
+      }
+
       if (e.code === 'Escape' || e.code === 'KeyP') {
         if (game && game.state === 'PLAYING') {
           pauseGame();
@@ -280,8 +290,8 @@
       dom.accelModeGroup.classList.toggle('hidden', isKeyboard);
 
       if (handMode === 'one_hand') {
-        dom.guideSteer.innerHTML = '<strong>한손 조향:</strong> 한 손을 화면 중앙 기준 좌/우로 이동해 정밀 조향';
-        dom.guidePedal.innerHTML = '<strong>가속/정차:</strong> 한 손 주먹 쥐기(출발·가속) · 손바닥 펴기(브레이크·0km/h 정차)';
+        dom.guideSteer.innerHTML = '<strong>한손 조향:</strong> 한 손을 들었을 때의 위치가 자동 0° 기준! 좌/우 이동 또는 손목 기울기로 조향 (<code>C</code>로 재보정)';
+        dom.guidePedal.innerHTML = '<strong>가속/정차:</strong> 한 손 주먹 쥐기(출발·가속) · 손바닥 활짝 펴기(빠른 정차)';
       } else if (handMode === 'two_hand') {
         dom.guideSteer.innerHTML = '<strong>양손 조향:</strong> 양손으로 가상 핸들을 잡듯 좌우로 기울이기';
         dom.guidePedal.innerHTML = '<strong>가속/정차:</strong> 주먹 쥐기(출발·가속) · 양손 펴기(브레이크·0km/h 완전 정차)';
@@ -337,16 +347,29 @@
       motion.setSensitivity(val);
     });
 
+    dom.btnBgm.addEventListener('click', () => {
+      sound.init();
+      const enabled = sound.toggleBgm();
+      dom.btnBgm.classList.toggle('off', !enabled);
+      showToast(enabled ? '배경음악 켜짐' : '배경음악 꺼짐');
+    });
+
     dom.btnMute.addEventListener('click', () => {
       sound.init();
       const muted = sound.toggleMute();
       dom.btnMute.textContent = muted ? '🔇' : '🔊';
     });
 
+    dom.btnRecenter.addEventListener('click', () => {
+      motion.resetOneHandAnchor();
+      showToast('한손 핸들 중앙 기준점을 재설정했습니다');
+    });
+
     function pauseGame() {
       if (!game) return;
       game.setPaused(true);
       sound.updateEngine(0, false);
+      sound.stopBgm();
       dom.pauseOverlay.classList.remove('hidden');
     }
 
@@ -354,16 +377,19 @@
       if (!game) return;
       dom.pauseOverlay.classList.add('hidden');
       game.setPaused(false);
+      sound.startBgm(activeCourse);
     }
 
     function returnToMenu() {
       motion.stop();
       if (game) game.returnToMenu();
       sound.updateEngine(0, false);
+      sound.stopBgm();
 
       dom.hudTop.classList.add('hidden');
       dom.hudBottom.classList.add('hidden');
       dom.webcamPanel.classList.add('hidden');
+      dom.btnRecenter.classList.add('hidden');
       dom.cityNavHud.classList.add('hidden');
       dom.minimapPanel.classList.add('hidden');
       dom.pauseOverlay.classList.add('hidden');
@@ -378,7 +404,10 @@
 
     dom.btnRestart.addEventListener('click', () => {
       dom.gameoverOverlay.classList.add('hidden');
-      if (game) game.startNewRun();
+      if (game) {
+        game.startNewRun();
+        sound.startBgm(activeCourse);
+      }
     });
 
     dom.btnStart.addEventListener('click', async () => {
@@ -422,8 +451,10 @@
       const isCity = courseType === 'city';
       dom.cityNavHud.classList.toggle('hidden', !isCity);
       dom.minimapPanel.classList.toggle('hidden', !isCity);
+      dom.btnRecenter.classList.toggle('hidden', handMode !== 'one_hand');
 
       game.startNewRun();
+      sound.startBgm(courseType);
     });
 
     // 메인 60fps 렌더링 루프

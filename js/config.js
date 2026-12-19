@@ -42,9 +42,11 @@
     MOTION: {
       MAX_STEER_DEG: 38,        // 양손 모드 최대 조향 각도(도)
       DEADZONE_DEG: 4.5,        // 양손 모드 손 떨림 무시 데드존(도)
-      ONE_HAND_MAX_OFFSET: 0.28,// 한손 모드 화면 중앙 기준 최대 좌우 이동 비율
-      ONE_HAND_DEADZONE: 0.038, // 한손 모드 중앙 직진 데드존 비율
-      EMA_ALPHA: 0.24,          // 조향 지수이동평균 평활화 계수 (0~1)
+      ONE_HAND_MAX_OFFSET: 0.20,// 한손 모드 기준점 대비 최대 좌우 이동 비율
+      ONE_HAND_DEADZONE: 0.028, // 한손 모드 좌우 이동 데드존 비율
+      ONE_HAND_MAX_TILT_DEG: 30,// 한손 모드 최대 손목 기울기 각도(도)
+      ONE_HAND_TILT_DEADZONE: 5.5, // 한손 모드 손목 기울기 데드존(도)
+      EMA_ALPHA: 0.26,          // 조향 지수이동평균 평활화 계수 (0~1)
       PEDAL_EMA_ALPHA: 0.14,    // 가속 페달 부드러운 평활화 계수 (급발진 방지)
       BRAKE_EMA_ALPHA: 0.36,    // 브레이크 전용 빠른 반응 계수 (손 펼침 시 신속 제동)
       GRIP_FIST_RATIO: 1.38,    // 주먹 판정 임계 비율

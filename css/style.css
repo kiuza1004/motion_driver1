@@ -106,6 +106,26 @@ body {
   transform: translateY(-1px);
 }
 
+.icon-btn.off {
+  opacity: 0.45;
+}
+
+.mini-recenter-btn {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  background: rgba(14, 165, 233, 0.2);
+  color: #e0f2fe;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mini-recenter-btn:hover {
+  background: rgba(14, 165, 233, 0.4);
+}
+
 /* 도심 사거리 네비게이션 & 전방 신호등 HUD */
 .city-nav-hud {
   position: fixed;

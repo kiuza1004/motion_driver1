@@ -37,6 +37,11 @@
       this.handMode = 'two_hand';       // 'two_hand' | 'one_hand'
       this.controlMode = 'motion_grip'; // 'motion_grip' | 'motion_auto'
 
+      // 한손 운전 모드 자동 기준점(Anchor) 상태
+      this.oneHandAnchorX = null;
+      this.oneHandAnchorTilt = null;
+      this.oneHandCalibCount = 0;
+
       this.state = {
         steer: 0,           // -1 (좌) ~ +1 (우)
         steerDeg: 0,        // 시각 표시용 각도
@@ -54,6 +59,7 @@
 
     setHandMode(mode) {
       this.handMode = mode === 'one_hand' ? 'one_hand' : 'two_hand';
+      this.resetOneHandAnchor();
       if (this.hands) {
         this.hands.setOptions({
           maxNumHands: this.handMode === 'one_hand' ? 1 : 2
@@ -63,6 +69,12 @@
         this.handMode === 'one_hand'
           ? '한 손을 카메라 앞에 들어주세요'
           : '양손을 카메라 앞에 들어주세요';
+    }
+
+    resetOneHandAnchor() {
+      this.oneHandAnchorX = null;
+      this.oneHandAnchorTilt = null;
+      this.oneHandCalibCount = 0;
     }
 
     setControlMode(mode) {
@@ -76,6 +88,9 @@
 
       // 필요한 손이 시야에서 벗어나면 유예 시간 후 서서히 중립 복귀 (급정지/급변 방지)
       if (this.state.handsDetected < requiredHands && elapsed > this.config.LOST_HAND_GRACE_MS) {
+        if (this.handMode === 'one_hand') {
+          this.resetOneHandAnchor();
+        }
         this.state.steer *= 0.90;
         this.state.steerDeg *= 0.90;
         this.state.throttle *= 0.88;
@@ -165,6 +180,7 @@
       }
 
       this.video.srcObject = null;
+      this.resetOneHandAnchor();
       this.state.steer = 0;
       this.state.steerDeg = 0;
       this.state.throttle = 0;
@@ -245,8 +261,15 @@
       const middleMcp = landmarks[9];
 
       // 거울 화면 기준 손바닥 중심 좌표
-      const centerX = 1 - (wrist.x + middleMcp.x) * 0.5;
+      const wristMx = 1 - wrist.x;
+      const mcpMx = 1 - middleMcp.x;
+      const centerX = (wristMx + mcpMx) * 0.5;
       const centerY = (wrist.y + middleMcp.y) * 0.5;
+
+      // 손목(0) -> 중지 관절(9) 손바닥 기울기 각도 (주먹 쥐어도 안정적, +우회전 / -좌회전)
+      const tiltVx = mcpMx - wristMx;
+      const tiltVy = wrist.y - middleMcp.y; // 손이 위를 향할 때 양수
+      const tiltDeg = (Math.atan2(tiltVx, Math.max(0.015, tiltVy)) * 180) / Math.PI;
 
       // 손바닥 기준 길이 (카메라 거리 변화에 영향 받지 않도록 정규화)
       const palmSize = Math.max(
@@ -272,23 +295,49 @@
         landmarks,
         centerX,
         centerY,
+        tiltDeg,
         openRatio,
         pose
       };
     }
 
     _updateControlsFromOneHand(hand) {
-      // 거울 화면 중앙(0.5) 기준 좌/우 이동 오프셋으로 조향 (주먹을 쥐어도 안정적)
-      const rawOffset = hand.centerX - 0.5;
-      const deadzone = this.config.ONE_HAND_DEADZONE;
+      // 최초 인식 시 편안한 손 위치/손목 각도를 0도 직진 기준점으로 자동 보정
+      const clampedX = Math.max(0.2, Math.min(0.8, hand.centerX));
+      const clampedTilt = Math.max(-22, Math.min(22, hand.tiltDeg));
 
-      let effectiveOffset = 0;
-      if (Math.abs(rawOffset) > deadzone) {
-        effectiveOffset = rawOffset - Math.sign(rawOffset) * deadzone;
+      if (this.oneHandAnchorX === null) {
+        this.oneHandAnchorX = clampedX;
+        this.oneHandAnchorTilt = clampedTilt;
+        this.oneHandCalibCount = 1;
+      } else if (this.oneHandCalibCount < 6) {
+        this.oneHandAnchorX = this.oneHandAnchorX * 0.75 + clampedX * 0.25;
+        this.oneHandAnchorTilt = this.oneHandAnchorTilt * 0.75 + clampedTilt * 0.25;
+        this.oneHandCalibCount += 1;
       }
 
+      // 1) 기준점 대비 좌/우 수평 이동 조향 (+우회전 / -좌회전)
+      const rawOffset = hand.centerX - this.oneHandAnchorX;
+      const posDeadzone = this.config.ONE_HAND_DEADZONE;
+      let effectiveOffset = 0;
+      if (Math.abs(rawOffset) > posDeadzone) {
+        effectiveOffset = rawOffset - Math.sign(rawOffset) * posDeadzone;
+      }
       const maxOffset = this.config.ONE_HAND_MAX_OFFSET / this.sensitivity;
-      const targetSteer = Math.max(-1, Math.min(1, effectiveOffset / maxOffset));
+      const posSteer = Math.max(-1, Math.min(1, effectiveOffset / maxOffset));
+
+      // 2) 기준점 대비 손목 기울기(회전) 조향 (+우회전 / -좌회전)
+      const rawTilt = hand.tiltDeg - this.oneHandAnchorTilt;
+      const tiltDeadzone = this.config.ONE_HAND_TILT_DEADZONE || 5.5;
+      let effectiveTilt = 0;
+      if (Math.abs(rawTilt) > tiltDeadzone) {
+        effectiveTilt = rawTilt - Math.sign(rawTilt) * tiltDeadzone;
+      }
+      const maxTilt = (this.config.ONE_HAND_MAX_TILT_DEG || 30) / this.sensitivity;
+      const tiltSteer = Math.max(-1, Math.min(1, effectiveTilt / maxTilt));
+
+      // 수평 이동과 손목 기울기 중 어느 쪽으로 조작해도 직관적으로 1:1 반응하도록 결합
+      const targetSteer = Math.max(-1, Math.min(1, posSteer * 0.9 + tiltSteer * 0.9));
       const targetSteerDeg = Math.max(-90, Math.min(90, targetSteer * 75));
 
       const alpha = this.config.EMA_ALPHA;
@@ -436,16 +485,17 @@
         this.state.brake > 0 ? '#f43f5e' : this.state.throttle > 0 ? '#22c55e' : '#38bdf8';
 
       if (this.handMode === 'one_hand') {
-        // 한손 운전 모드: 중앙 직진 기준선 & 데드존 가이드 표시
-        const centerPx = w * 0.5;
+        // 한손 운전 모드: 자동 보정된 기준점(anchorX) 직진 가이드선 표시
+        const anchorNorm = this.oneHandAnchorX !== null ? this.oneHandAnchorX : 0.5;
+        const centerPx = w * anchorNorm;
         const dzPx = this.config.ONE_HAND_DEADZONE * w;
 
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
         ctx.fillRect(centerPx - dzPx, 0, dzPx * 2, h);
 
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
         ctx.setLineDash([5, 4]);
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.moveTo(centerPx, 0);
         ctx.lineTo(centerPx, h);
@@ -457,12 +507,22 @@
           const hx = hand.centerX * w;
           const hy = hand.centerY * h;
 
-          // 중앙에서 현재 손 위치까지 수평 조향 바
+          // 기준점에서 현재 손 위치까지 수평 조향 바
           ctx.strokeStyle = barColor;
           ctx.lineWidth = 5;
           ctx.beginPath();
           ctx.moveTo(centerPx, hy);
           ctx.lineTo(hx, hy);
+          ctx.stroke();
+
+          // 손목 -> 중지 기울기 방향 화살표 표시
+          const wrist = hand.landmarks[0];
+          const mcp = hand.landmarks[9];
+          ctx.strokeStyle = '#facc15';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo((1 - wrist.x) * w, wrist.y * h);
+          ctx.lineTo((1 - mcp.x) * w, mcp.y * h);
           ctx.stroke();
 
           ctx.fillStyle = '#ffffff';
