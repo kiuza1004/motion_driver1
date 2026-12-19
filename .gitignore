@@ -4,4 +4,7 @@ __pycache__/
 Thumbs.db
 .vscode/
 motion_driver1_realistic_assets/
+assets/audio/motion_driver1_audio_fusion.zip
+assets/audio/motion_driver1_audio_fusion/
+
 

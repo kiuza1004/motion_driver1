@@ -137,6 +137,7 @@
       this.trafficSpawnTimer = 1.0;
       this.coinSpawnTimer = 1.4;
       this.restedZonesThisLap = new Set();
+      this.wasInRestBay = false;
 
       this.bestScore = this._loadBestScore();
 
@@ -1039,6 +1040,7 @@
       this.trafficSpawnTimer = 1.0;
       this.coinSpawnTimer = 1.4;
       this.restedZonesThisLap.clear();
+      this.wasInRestBay = false;
 
       this.playerCar.visible = true;
       this.playerCar.position.set(this.playerX, 0, 0);
@@ -1085,6 +1087,12 @@
 
       const activeRestZone = this._getRestZoneAt(this.playerS);
       const isInRestBay = Boolean(activeRestZone && this.playerX > 11.2);
+      if (isInRestBay !== this.wasInRestBay) {
+        this.wasInRestBay = isInRestBay;
+        if (typeof this.callbacks.onRestZoneChange === 'function') {
+          this.callbacks.onRestZoneChange(isInRestBay);
+        }
+      }
       // 쉼터/휴게소 내부에서는 0 km/h 완전 정차 휴식 허용!
       const effectiveMinSpeed = isInRestBay ? 0 : this.cfg.MIN_SPEED;
 

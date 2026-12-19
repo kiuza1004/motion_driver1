@@ -5,6 +5,9 @@
    * 게임 물리, 모션캡쳐 보정, 도로 규격 상수 모음
    */
   const GAME_CONFIG = {
+    APP_VERSION: 'v1.6.0',
+    BUILD_LABEL: 'MP3 BGM · 4.8km 곡선고속도로 · 8×8 도심',
+
     // 고속도로 규격 및 물리 (4.8km 장거리 곡선·쉼터·휴게소 코스)
     ROAD_WIDTH: 22,
     LANE_COUNT: 4,

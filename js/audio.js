@@ -1,7 +1,14 @@
 (function (global) {
   'use strict';
 
-  // 도심 로파이(Chill City-Pop) 코드 진행: Cmaj7 -> Am7 -> Dm7 -> G7
+  const BGM_TRACK_PATHS = {
+    menu: 'assets/audio/menu_bgm.mp3',
+    city: 'assets/audio/city_bgm.mp3',
+    highway: 'assets/audio/highway_bgm.mp3',
+    rest: 'assets/audio/rest_bgm.mp3'
+  };
+
+  // MP3 로드 실패 시 폴백용 Web Audio 합성 코드 진행
   const CITY_PROGRESSION = [
     { bass: 130.81, chord: [261.63, 329.63, 392.00, 493.88], melody: [523.25, 0, 659.25, 587.33] },
     { bass: 110.00, chord: [220.00, 261.63, 329.63, 392.00], melody: [493.88, 0, 523.25, 440.00] },
@@ -9,7 +16,6 @@
     { bass: 98.00,  chord: [246.94, 293.66, 349.23, 392.00], melody: [493.88, 587.33, 523.25, 392.00] }
   ];
 
-  // 고속도로 신스웨이브 드라이빙 코드 진행: Am -> F -> C -> G
   const HIGHWAY_PROGRESSION = [
     { bass: 110.00, chord: [220.00, 261.63, 329.63], melody: [440.00, 523.25, 659.25, 523.25] },
     { bass: 87.31,  chord: [174.61, 220.00, 261.63], melody: [440.00, 523.25, 587.33, 523.25] },
@@ -18,7 +24,7 @@
   ];
 
   /**
-   * 외부 오디오 파일 없이 Web Audio API로 엔진음·효과음·코스별 배경음악(BGM)을 생성하는 매니저 (비용 0원)
+   * MP3 배경음악(구간별 부드러운 크로스페이드) + Web Audio 엔진음/효과음 통합 매니저 (비용 0원)
    */
   class SoundManager {
     constructor() {
@@ -30,10 +36,39 @@
       this.muted = false;
       this.bgmEnabled = true;
       this.bgmPlaying = false;
-      this.bgmMode = 'city';
+      this.activeTrackKey = null;
+      this.bgmTargetVolume = 0.42;
+
+      // HTML5 MP3 오디오 트랙 및 크로스페이드 상태
+      this.tracks = {};
+      this.trackFailed = {};
+      this.fadeTimerId = null;
+
+      // 폴백 신스 BGM 상태
+      this.fallbackSynthActive = false;
       this.bgmStep = 0;
       this.bgmTimerId = null;
       this.initialized = false;
+
+      this._initMp3Tracks();
+    }
+
+    _initMp3Tracks() {
+      if (typeof global.Audio !== 'function') return;
+      Object.entries(BGM_TRACK_PATHS).forEach(([key, url]) => {
+        const audio = new global.Audio(url);
+        audio.loop = true;
+        audio.preload = 'auto';
+        audio.volume = 0;
+        audio.addEventListener('error', () => {
+          this.trackFailed[key] = true;
+          if (this.activeTrackKey === key && this.bgmPlaying) {
+            this._startFallbackSynth(key);
+          }
+        });
+        this.tracks[key] = audio;
+        this.trackFailed[key] = false;
+      });
     }
 
     init() {
@@ -67,9 +102,9 @@
         this.engineGain.connect(this.ctx.destination);
         this.engineOsc.start();
 
-        // BGM 마스터 채널 (따뜻한 로우패스 필터 포함)
+        // 폴백 BGM 마스터 채널
         this.bgmMasterGain = this.ctx.createGain();
-        this.bgmMasterGain.gain.value = this.muted || !this.bgmEnabled ? 0 : 0.14;
+        this.bgmMasterGain.gain.value = 0;
         const bgmFilter = this.ctx.createBiquadFilter();
         bgmFilter.type = 'lowpass';
         bgmFilter.frequency.value = 1800;
@@ -95,95 +130,153 @@
 
     toggleBgm() {
       this.bgmEnabled = !this.bgmEnabled;
+      if (this.bgmEnabled && this.bgmPlaying && this.activeTrackKey) {
+        this._ensureTrackPlaying(this.activeTrackKey);
+      }
       this._syncGains();
       return this.bgmEnabled;
     }
 
     _syncGains() {
-      if (!this.initialized || !this.ctx) return;
-      const now = this.ctx.currentTime;
-      if (this.muted && this.engineGain) {
-        this.engineGain.gain.setTargetAtTime(0, now, 0.05);
+      if (this.initialized && this.ctx) {
+        const now = this.ctx.currentTime;
+        if (this.muted && this.engineGain) {
+          this.engineGain.gain.setTargetAtTime(0, now, 0.05);
+        }
+        if (this.bgmMasterGain) {
+          const synthTarget =
+            this.fallbackSynthActive && !this.muted && this.bgmEnabled && this.bgmPlaying ? 0.14 : 0;
+          this.bgmMasterGain.gain.setTargetAtTime(synthTarget, now, 0.08);
+        }
       }
-      if (this.bgmMasterGain) {
-        const target = this.muted || !this.bgmEnabled || !this.bgmPlaying ? 0 : 0.14;
-        this.bgmMasterGain.gain.setTargetAtTime(target, now, 0.08);
-      }
+      this._ensureFadeLoop();
     }
 
-    startBgm(courseMode) {
+    startBgm(trackKey) {
       this.init();
-      this.bgmMode = courseMode === 'highway' ? 'highway' : 'city';
+      const key = BGM_TRACK_PATHS[trackKey] ? trackKey : 'city';
       this.bgmPlaying = true;
-      this._syncGains();
+      this.setBgmTrack(key);
+    }
 
-      if (this.bgmTimerId !== null) {
-        clearInterval(this.bgmTimerId);
-        this.bgmTimerId = null;
+    setBgmTrack(trackKey) {
+      const key = BGM_TRACK_PATHS[trackKey] ? trackKey : 'city';
+      if (this.activeTrackKey === key && this.bgmPlaying) {
+        this._ensureTrackPlaying(key);
+        this._syncGains();
+        return;
       }
 
-      if (!this.initialized) return;
+      this.activeTrackKey = key;
+      if (!this.bgmPlaying) return;
 
-      // 8분음표 기준 템포 (도심 ~96 BPM = 312ms, 고속도로 ~114 BPM = 263ms)
-      const stepMs = this.bgmMode === 'highway' ? 263 : 312;
-      this._playBgmStep();
-      this.bgmTimerId = setInterval(() => this._playBgmStep(), stepMs);
+      if (this.tracks[key] && !this.trackFailed[key]) {
+        this._stopFallbackSynth();
+        this._ensureTrackPlaying(key);
+      } else {
+        this._startFallbackSynth(key);
+      }
+      this._syncGains();
+    }
+
+    _ensureTrackPlaying(key) {
+      const audio = this.tracks[key];
+      if (!audio || this.trackFailed[key] || this.muted || !this.bgmEnabled) return;
+      if (audio.paused) {
+        const p = audio.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {
+            // 브라우저 자동재생 정책 차단 시 다음 사용자 클릭에서 재시도
+          });
+        }
+      }
     }
 
     stopBgm() {
       this.bgmPlaying = false;
+      this._stopFallbackSynth();
+      this._syncGains();
+    }
+
+    _ensureFadeLoop() {
+      if (this.fadeTimerId !== null) return;
+      this.fadeTimerId = setInterval(() => this._stepFade(), 40);
+    }
+
+    _stepFade() {
+      const step = 0.032; // 약 0.55초 부드러운 크로스페이드
+      let anyMoving = false;
+      const shouldPlayAudio = this.bgmPlaying && this.bgmEnabled && !this.muted && !this.fallbackSynthActive;
+
+      Object.entries(this.tracks).forEach(([key, audio]) => {
+        const target = shouldPlayAudio && key === this.activeTrackKey && !this.trackFailed[key]
+          ? this.bgmTargetVolume
+          : 0;
+
+        if (target > 0 && audio.paused) {
+          this._ensureTrackPlaying(key);
+        }
+
+        const diff = target - audio.volume;
+        if (Math.abs(diff) <= step) {
+          audio.volume = target;
+          if (target === 0 && !audio.paused) {
+            audio.pause();
+          }
+        } else {
+          audio.volume = Math.max(0, Math.min(1, audio.volume + Math.sign(diff) * step));
+          anyMoving = true;
+        }
+      });
+
+      if (!anyMoving) {
+        clearInterval(this.fadeTimerId);
+        this.fadeTimerId = null;
+      }
+    }
+
+    _startFallbackSynth(mode) {
+      this.fallbackSynthActive = true;
+      this.fallbackMode = mode === 'highway' ? 'highway' : 'city';
       if (this.bgmTimerId !== null) {
         clearInterval(this.bgmTimerId);
         this.bgmTimerId = null;
       }
-      this._syncGains();
+      if (!this.initialized) return;
+      const stepMs = this.fallbackMode === 'highway' ? 263 : 312;
+      this._playFallbackStep();
+      this.bgmTimerId = setInterval(() => this._playFallbackStep(), stepMs);
     }
 
-    _playBgmStep() {
-      if (!this.initialized || !this.ctx || !this.bgmPlaying || this.muted || !this.bgmEnabled) return;
+    _stopFallbackSynth() {
+      this.fallbackSynthActive = false;
+      if (this.bgmTimerId !== null) {
+        clearInterval(this.bgmTimerId);
+        this.bgmTimerId = null;
+      }
+    }
+
+    _playFallbackStep() {
+      if (!this.initialized || !this.ctx || !this.fallbackSynthActive || !this.bgmPlaying || this.muted || !this.bgmEnabled) {
+        return;
+      }
       if (this.ctx.state === 'suspended') return;
 
-      const prog = this.bgmMode === 'highway' ? HIGHWAY_PROGRESSION : CITY_PROGRESSION;
-      const barIndex = Math.floor(this.bgmStep / 8) % prog.length;
-      const beatInBar = this.bgmStep % 8; // 0..7 (8분음표)
-      const bar = prog[barIndex];
+      const prog = this.fallbackMode === 'highway' ? HIGHWAY_PROGRESSION : CITY_PROGRESSION;
+      const bar = prog[Math.floor(this.bgmStep / 8) % prog.length];
+      const beatInBar = this.bgmStep % 8;
       const now = this.ctx.currentTime;
 
-      // 1. 매 마디 첫 박 부드러운 코드 패드
       if (beatInBar === 0) {
-        const dur = this.bgmMode === 'highway' ? 1.85 : 2.3;
-        bar.chord.forEach((freq) => {
-          this._playBgmNote(freq, now, dur, 'triangle', 0.16);
-        });
+        bar.chord.forEach((freq) => this._playBgmNote(freq, now, 2.0, 'triangle', 0.14));
       }
-
-      // 2. 베이스라인 (도심: 0, 4박 부드러운 사인 / 고속도로: 짝수 박자 그루브)
-      if (beatInBar === 0 || beatInBar === 4 || (this.bgmMode === 'highway' && (beatInBar === 2 || beatInBar === 6))) {
-        const bassDur = this.bgmMode === 'highway' ? 0.24 : 0.55;
-        this._playBgmNote(bar.bass, now, bassDur, 'sine', 0.38);
+      if (beatInBar === 0 || beatInBar === 4) {
+        this._playBgmNote(bar.bass, now, 0.45, 'sine', 0.35);
       }
-
-      // 3. 멜로디 / 아르페지오 (짝수 8분음표)
       if (beatInBar % 2 === 0) {
         const melFreq = bar.melody[beatInBar / 2];
-        if (melFreq > 0) {
-          this._playBgmNote(
-            melFreq,
-            now,
-            this.bgmMode === 'highway' ? 0.22 : 0.42,
-            'sine',
-            0.15
-          );
-        }
+        if (melFreq > 0) this._playBgmNote(melFreq, now, 0.32, 'sine', 0.14);
       }
-
-      // 4. 잔잔한 리듬 킥 & 소프트 하이햇
-      if (beatInBar === 0 || beatInBar === 4) {
-        this._playSoftKick(now);
-      } else if (beatInBar === 2 || beatInBar === 6) {
-        this._playSoftHat(now);
-      }
-
       this.bgmStep += 1;
     }
 
@@ -203,38 +296,6 @@
       osc.stop(startTime + duration + 0.03);
     }
 
-    _playSoftKick(startTime) {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(115, startTime);
-      osc.frequency.exponentialRampToValueAtTime(42, startTime + 0.12);
-
-      gain.gain.setValueAtTime(0.35, startTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.14);
-
-      osc.connect(gain);
-      gain.connect(this.bgmMasterGain);
-      osc.start(startTime);
-      osc.stop(startTime + 0.15);
-    }
-
-    _playSoftHat(startTime) {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(1600, startTime);
-      osc.frequency.exponentialRampToValueAtTime(900, startTime + 0.04);
-
-      gain.gain.setValueAtTime(0.05, startTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.045);
-
-      osc.connect(gain);
-      gain.connect(this.bgmMasterGain);
-      osc.start(startTime);
-      osc.stop(startTime + 0.05);
-    }
-
     updateEngine(speedRatio, isRunning) {
       if (!this.initialized || !this.ctx || !this.engineOsc || !this.engineGain) return;
       const now = this.ctx.currentTime;
@@ -246,7 +307,7 @@
 
       const clamped = Math.max(0, Math.min(1, speedRatio));
       const targetFreq = 46 + clamped * 105;
-      const targetGain = 0.018 + clamped * 0.026;
+      const targetGain = 0.016 + clamped * 0.024;
 
       this.engineOsc.frequency.setTargetAtTime(targetFreq, now, 0.06);
       this.engineGain.gain.setTargetAtTime(targetGain, now, 0.08);

@@ -28,6 +28,9 @@
       hudDistance: document.getElementById('hud-distance'),
       hudLives: document.getElementById('hud-lives'),
       hudBest: document.getElementById('hud-best'),
+      hudVersionTag: document.getElementById('hud-version-tag'),
+      startVersionBadge: document.getElementById('start-version-badge'),
+      startBuildMeta: document.getElementById('start-build-meta'),
       hudSpeed: document.getElementById('hud-speed'),
       indGas: document.getElementById('ind-gas'),
       indBrake: document.getElementById('ind-brake'),
@@ -75,6 +78,21 @@
     let toastTimer = null;
     let activeCourse = null;
     let game = null;
+
+    // 버전 표시 동기화 (최신 배포 확인용)
+    const appVer = global.GAME_CONFIG.APP_VERSION || 'v1.6.0';
+    const buildLabel = global.GAME_CONFIG.BUILD_LABEL || '';
+    if (dom.hudVersionTag) dom.hudVersionTag.textContent = appVer;
+    if (dom.startVersionBadge) dom.startVersionBadge.textContent = appVer;
+    if (dom.startBuildMeta) dom.startBuildMeta.textContent = `${appVer} · ${buildLabel}`;
+
+    // 시작 화면 첫 상호작용 시 메뉴 BGM 자동 시작 (브라우저 자동재생 정책 대응)
+    const unlockMenuBgm = () => {
+      if (!game || game.state === 'MENU') {
+        sound.startBgm('menu');
+      }
+    };
+    dom.startOverlay.addEventListener('pointerdown', unlockMenuBgm, { once: true });
 
     function showToast(message) {
       dom.toastBanner.textContent = message;
@@ -163,6 +181,11 @@
         onSafeStop: (bonus, customMsg) => {
           sound.playSuccess();
           showToast(customMsg || `신호 정지선 정차 성공! +${bonus}`);
+        },
+        onRestZoneChange: (inRestZone) => {
+          if (game && game.state === 'PLAYING' && activeCourse === 'highway') {
+            sound.setBgmTrack(inRestZone ? 'rest' : 'highway');
+          }
         },
         onMissionComplete: (turnLabel, bonus) => {
           sound.playSuccess();
@@ -393,7 +416,7 @@
       motion.stop();
       if (game) game.returnToMenu();
       sound.updateEngine(0, false);
-      sound.stopBgm();
+      sound.startBgm('menu');
 
       dom.hudTop.classList.add('hidden');
       dom.hudBottom.classList.add('hidden');
