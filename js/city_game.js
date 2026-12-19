@@ -684,12 +684,47 @@
             }
           }
 
-          // 인도 안쪽 상가/도심 빌딩 배치
+          // 인도 안쪽 도심 공원 또는 상가/빌딩 배치 (8x8 대형 맵 다양성 및 60fps 최적화)
           const innerW = w - swW * 2;
           const innerD = d - swW * 2;
-          if (innerW > 8 && innerD > 8) {
-            const subCols = innerW > 28 ? 2 : 1;
-            const subRows = innerD > 28 ? 2 : 1;
+          const isParkBlock =
+            w > 40 && d > 40 && (bxIdx + bzIdx * 2) % 5 === 2;
+
+          if (isParkBlock && innerW > 20 && innerD > 20) {
+            const lawn = new THREE.Mesh(
+              new THREE.BoxGeometry(innerW - 2, 0.08, innerD - 2),
+              new THREE.MeshLambertMaterial({ color: 0x4ade80 })
+            );
+            lawn.position.set(cx, curbH + 0.04, cz);
+            this.scene.add(lawn);
+
+            // 공원 중앙 분수대/광장 원형 패드 + 주변 나무
+            const plaza = new THREE.Mesh(
+              new THREE.CylinderGeometry(7.5, 7.8, 0.14, 16),
+              new THREE.MeshLambertMaterial({ color: 0xe2e8f0 })
+            );
+            plaza.position.set(cx, curbH + 0.09, cz);
+            this.scene.add(plaza);
+
+            const parkTreePts = [
+              [cx - 16, cz - 16],
+              [cx + 16, cz - 16],
+              [cx - 16, cz + 16],
+              [cx + 16, cz + 16]
+            ];
+            parkTreePts.forEach(([ptx, ptz], pIdx) => {
+              const tKey = treeKeys[(bxIdx + pIdx) % treeKeys.length];
+              const pt = hasCustomTrees ? assets.cloneModel(tKey) : null;
+              if (pt) {
+                pt.position.set(ptx, curbH + 0.08, ptz);
+                this.scene.add(pt);
+              }
+            });
+          } else if (innerW > 8 && innerD > 8) {
+            // 대형 맵(8x8)에서 60fps 유지하도록 블록당 1~2채 대형/중형 빌딩 조화롭게 배치
+            const isLargeInner = innerW > 42 && innerD > 42;
+            const subCols = isLargeInner && (bxIdx + bzIdx) % 2 === 0 ? 2 : 1;
+            const subRows = isLargeInner && (bxIdx + bzIdx) % 2 === 1 ? 2 : 1;
             const cellW = innerW / subCols;
             const cellD = innerD / subRows;
 
@@ -704,11 +739,15 @@
                 if (customBld) {
                   customBld.position.set(bx, curbH, bz);
                   customBld.rotation.y = (seed % 4) * (Math.PI / 2);
+                  // 단독 빌딩 블록은 1.25배 스케일로 웅장한 랜드마크 구성
+                  if (subCols === 1 && subRows === 1 && isLargeInner) {
+                    customBld.scale.setScalar(1.25);
+                  }
                   this.scene.add(customBld);
                 } else {
-                  const bW = cellW * (0.72 + (seed % 5) * 0.04);
-                  const bD = cellD * (0.72 + ((seed + 2) % 5) * 0.04);
-                  const bH = 8 + (seed % 6) * 4.2;
+                  const bW = cellW * (0.65 + (seed % 5) * 0.04);
+                  const bD = cellD * (0.65 + ((seed + 2) % 5) * 0.04);
+                  const bH = 10 + (seed % 6) * 4.5;
                   const color = BUILDING_PALETTE[seed % BUILDING_PALETTE.length];
 
                   const building = new THREE.Mesh(
@@ -841,16 +880,15 @@
       this.aiCars = [];
 
       const laneOffset = this.cfg.LANE_WIDTH * 1.45; // 넓은 우측 2차선 중앙
-      const spawnConfigs = [
-        { ix: 0, iz: 1, dirIdx: 1 },
-        { ix: 2, iz: 0, dirIdx: 2 },
-        { ix: 3, iz: 2, dirIdx: 3 },
-        { ix: 1, iz: 3, dirIdx: 0 },
-        { ix: 2, iz: 2, dirIdx: 0 },
-        { ix: 0, iz: 3, dirIdx: 1 },
-        { ix: 3, iz: 1, dirIdx: 2 },
-        { ix: 1, iz: 0, dirIdx: 1 }
-      ];
+      const n = this.cfg.GRID_COUNT;
+      const spawnConfigs = [];
+      for (let idx = 0; idx < 16; idx += 1) {
+        spawnConfigs.push({
+          ix: (idx * 3 + 1) % n,
+          iz: (idx * 2 + 1) % n,
+          dirIdx: idx % 4
+        });
+      }
 
       const assets = global.AssetManager;
       const aiKeys = ['ai_car_01', 'ai_car_02', 'ai_car_03'];
@@ -909,9 +947,12 @@
     }
 
     _resetPlayerPose() {
-      // 격자 (1, 2) 남쪽 도로에서 북쪽(-Z) 사거리 (1, 1)를 향해 넓은 우측 1차선 중앙에 배치
-      this.carX = this.gridCoords[1] + this.cfg.LANE_WIDTH * 0.55;
-      this.carZ = this.gridCoords[2] - 28;
+      // 초대형 8x8 도심 중앙부 사거리 접근 도로 우측 1차선에 배치
+      const midIdx = Math.floor(this.cfg.GRID_COUNT / 2);
+      const startIx = Math.max(1, midIdx - 1);
+      const startIz = Math.min(this.cfg.GRID_COUNT - 1, midIdx);
+      this.carX = this.gridCoords[startIx] + this.cfg.LANE_WIDTH * 0.55;
+      this.carZ = this.gridCoords[startIz] - 28;
       this.carYaw = 0; // 북쪽(-Z)
       this.speed = 0;
       this.currentAccel = 0;
@@ -928,7 +969,7 @@
       this.camLookTarget.set(this.carX, 1.5, this.carZ - 18);
       this.camera.lookAt(this.camLookTarget);
 
-      this._assignNextMission(1, 1, 0);
+      this._assignNextMission(startIx, startIz - 1, 0);
     }
 
     _assignNextMission(targetIx, targetIz, approachDirIdx) {
@@ -1243,6 +1284,15 @@
       const span = this.cfg.ROAD_WIDTH / 2 + 1.4;
       for (let i = 0; i < this.intersections.length; i += 1) {
         const inter = this.intersections[i];
+        // 8x8 대형 맵 60fps 유지: 플레이어 반경 190m 이내 교차로 보행자만 갱신/표시
+        const distSq =
+          (inter.x - this.carX) * (inter.x - this.carX) +
+          (inter.z - this.carZ) * (inter.z - this.carZ);
+        const visible = distSq < 190 * 190;
+        inter.pedA.mesh.visible = visible;
+        inter.pedB.mesh.visible = visible;
+        if (!visible) continue;
+
         // 북/남 횡단보도(EW 이동)는 NS 차량이 RED일 때 횡단
         this._stepPedestrian(inter.pedA, inter.nsSignal === 'RED', span, dt);
         // 동/서 횡단보도(NS 이동)는 EW 차량이 RED일 때 횡단
@@ -1719,12 +1769,12 @@
       const ctx = this.minimapCtx;
       const w = this.minimapCanvas.width;
       const h = this.minimapCanvas.height;
-      const pad = 14;
-      const worldSpan = this.worldBound * 2;
-      const scale = (w - pad * 2) / worldSpan;
 
-      const toMx = (wx) => pad + (wx + this.worldBound) * scale;
-      const toMy = (wz) => pad + (wz + this.worldBound) * scale;
+      // 8x8 초대형 도심 가독성을 위해 플레이어 주변 반경 195m 추적 미니맵으로 렌더링
+      const viewRadius = 195;
+      const scale = (w * 0.5) / viewRadius;
+      const toMx = (wx) => w * 0.5 + (wx - this.carX) * scale;
+      const toMy = (wz) => h * 0.5 + (wz - this.carZ) * scale;
 
       ctx.clearRect(0, 0, w, h);
       ctx.fillStyle = '#0f172a';
@@ -1733,20 +1783,33 @@
       // 도로 격자 그리기
       ctx.strokeStyle = '#334155';
       ctx.lineWidth = Math.max(5, this.cfg.ROAD_WIDTH * scale);
-      this.gridCoords.forEach((c) => {
-        ctx.beginPath();
-        ctx.moveTo(toMx(c), pad);
-        ctx.lineTo(toMx(c), h - pad);
-        ctx.stroke();
+      const minLineX = toMx(this.minCoord - 24);
+      const maxLineX = toMx(this.maxCoord + 24);
+      const minLineY = toMy(this.minCoord - 24);
+      const maxLineY = toMy(this.maxCoord + 24);
 
-        ctx.beginPath();
-        ctx.moveTo(pad, toMy(c));
-        ctx.lineTo(w - pad, toMy(c));
-        ctx.stroke();
+      this.gridCoords.forEach((c) => {
+        const mx = toMx(c);
+        if (mx >= -20 && mx <= w + 20) {
+          ctx.beginPath();
+          ctx.moveTo(mx, minLineY);
+          ctx.lineTo(mx, maxLineY);
+          ctx.stroke();
+        }
+        const my = toMy(c);
+        if (my >= -20 && my <= h + 20) {
+          ctx.beginPath();
+          ctx.moveTo(minLineX, my);
+          ctx.lineTo(maxLineX, my);
+          ctx.stroke();
+        }
       });
 
       // 사거리 신호 상태 표시 (NS 기준 색)
       this.intersections.forEach((inter) => {
+        const mx = toMx(inter.x);
+        const my = toMy(inter.z);
+        if (mx < -10 || mx > w + 10 || my < -10 || my > h + 10) return;
         ctx.fillStyle =
           inter.nsSignal === 'STRAIGHT_LEFT' || inter.nsSignal === 'STRAIGHT'
             ? '#22c55e'
@@ -1756,16 +1819,16 @@
                 ? '#facc15'
                 : '#ef4444';
         ctx.beginPath();
-        ctx.arc(toMx(inter.x), toMy(inter.z), 2.5, 0, Math.PI * 2);
+        ctx.arc(mx, my, 2.8, 0, Math.PI * 2);
         ctx.fill();
       });
 
       // 네비게이션 목표 사거리 강조 링
       if (this.navMission) {
-        const mx = toMx(this.navMission.intersection.x);
-        const my = toMy(this.navMission.intersection.z);
+        const mx = Math.max(8, Math.min(w - 8, toMx(this.navMission.intersection.x)));
+        const my = Math.max(8, Math.min(h - 8, toMy(this.navMission.intersection.z)));
         ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
         ctx.arc(mx, my, 7 + Math.sin(this.simTime * 6) * 1.5, 0, Math.PI * 2);
         ctx.stroke();
@@ -1774,23 +1837,24 @@
       // AI 차량 점
       ctx.fillStyle = '#94a3b8';
       this.aiCars.forEach((ai) => {
+        const mx = toMx(ai.x);
+        const my = toMy(ai.z);
+        if (mx < 0 || mx > w || my < 0 || my > h) return;
         ctx.beginPath();
-        ctx.arc(toMx(ai.x), toMy(ai.z), 2.2, 0, Math.PI * 2);
+        ctx.arc(mx, my, 2.3, 0, Math.PI * 2);
         ctx.fill();
       });
 
-      // 플레이어 차량 화살표
-      const px = toMx(this.carX);
-      const py = toMy(this.carZ);
+      // 플레이어 차량 화살표 (미니맵 중앙 고정)
       ctx.save();
-      ctx.translate(px, py);
+      ctx.translate(w * 0.5, h * 0.5);
       ctx.rotate(-this.carYaw);
       ctx.fillStyle = '#38bdf8';
       ctx.beginPath();
-      ctx.moveTo(0, -6.5);
-      ctx.lineTo(4.5, 5);
-      ctx.lineTo(0, 2.5);
-      ctx.lineTo(-4.5, 5);
+      ctx.moveTo(0, -7);
+      ctx.lineTo(4.8, 5.2);
+      ctx.lineTo(0, 2.6);
+      ctx.lineTo(-4.8, 5.2);
       ctx.closePath();
       ctx.fill();
       ctx.restore();

@@ -5,14 +5,13 @@
    * 게임 물리, 모션캡쳐 보정, 도로 규격 상수 모음
    */
   const GAME_CONFIG = {
-    // 도로 및 차선 규격 (3D 월드 단위: 미터 근사)
+    // 고속도로 규격 및 물리 (4.8km 장거리 곡선·쉼터·휴게소 코스)
     ROAD_WIDTH: 22,
     LANE_COUNT: 4,
     LANE_CENTERS: [-7.8, -2.6, 2.6, 7.8],
     MAX_PLAYER_X: 9.4,
-
-    // 차량 주행 물리 (m/s 기준, 표시 시 km/h 변환 - 부드러운 가속 + 확실한 제동)
-    MIN_SPEED: 8,
+    HIGHWAY_COURSE_LENGTH: 4800,
+    MIN_SPEED: 6,
     CRUISE_SPEED: 24,
     MAX_SPEED: 58,
     ACCEL_RATE: 8.5,
@@ -59,9 +58,9 @@
     STORAGE_BEST_KEY: 'motion_driver1_best_score',
     STORAGE_CITY_BEST_KEY: 'motion_driver1_city_best_score',
 
-    // 일반 도심 사거리 정밀 주행 파라미터 (넓은 도심 대로 규격)
+    // 일반 도심 사거리 정밀 주행 파라미터 (8x8 초대형 도심 대로 — 기존 대비 5.4배 면적)
     CITY: {
-      GRID_COUNT: 4,            // 4x4 사거리 격자
+      GRID_COUNT: 8,            // 8x8 사거리 격자 (64개 사거리, 약 672m x 672m)
       BLOCK_SIZE: 96,           // 사거리 중심 간 거리 (m)
       ROAD_WIDTH: 24,           // 왕복 4차선 넓은 대로 폭 (m)
       LANE_WIDTH: 6.0,          // 1개 차선 여유 폭 (m)

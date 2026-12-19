@@ -3,12 +3,88 @@
 
   const TRAFFIC_COLORS = [0xef4444, 0xf59e0b, 0x10b981, 0x8b5cf6, 0xec4899, 0xe2e8f0];
 
+  const RIBBON_SLICES = 76;     // 전방 280m 곡선 도로 분할 수
+  const SLICE_STEP = 4.0;       // 슬라이스 간격 (m)
+  const BACK_SLICES = 6;        // 차량 뒤쪽 24m까지 곡선 유지
+  const COURSE_LEN = 4800;      // 4.8km 대형 순환 고속도로 (기존 320m 대비 15배)
+
+  // 휴게소 및 졸음쉼터 구간 정의 (우측 감속차로 -> 주차장 -> 가속합류로)
+  const REST_ZONES = [
+    {
+      id: 'drowsy_1',
+      type: 'DROWSY',
+      name: '푸른숲 졸음쉼터',
+      startS: 680,
+      endS: 1000,
+      rampLen: 55,
+      bayWidth: 13.0,
+      bonus: 500,
+      healFull: false
+    },
+    {
+      id: 'service_1',
+      type: 'SERVICE',
+      name: '행복 고속도로 휴게소',
+      startS: 2180,
+      endS: 2780,
+      rampLen: 70,
+      bayWidth: 18.0,
+      bonus: 1000,
+      healFull: true
+    },
+    {
+      id: 'drowsy_2',
+      type: 'DROWSY',
+      name: '전망대 졸음쉼터',
+      startS: 3600,
+      endS: 3940,
+      rampLen: 55,
+      bayWidth: 13.0,
+      bonus: 500,
+      healFull: false
+    }
+  ];
+
+  // 도로 구간(곡률, 경사, 구간명) 정의 — 부드러운 코사인 전환
+  const COURSE_SECTIONS = [
+    { start: 0,    end: 260,  curv: 0.0,     slope: 0.0,    zone: '도심 진입 고속도로', icon: '🛣️' },
+    { start: 260,  end: 470,  curv: 0.0022,  slope: 0.012,  zone: '완만한 우커브 구간', icon: '↗️' },
+    { start: 470,  end: 660,  curv: -0.0020, slope: -0.008, zone: 'S자 커브 구간', icon: '↖️' },
+    { start: 660,  end: 1020, curv: 0.0,     slope: 0.0,    zone: '푸른숲 졸음쉼터 구간', icon: '🅿️' },
+    { start: 1020, end: 1360, curv: 0.0030,  slope: 0.020,  zone: '산악 와인딩 우커브', icon: '⛰️' },
+    { start: 1360, end: 1680, curv: -0.0028, slope: -0.018, zone: '산악 와인딩 좌커브', icon: '⛰️' },
+    { start: 1680, end: 2140, curv: 0.0014,  slope: 0.0,    zone: '백두산 터널 구간', icon: '🚇', isTunnel: true },
+    { start: 2140, end: 2820, curv: 0.0,     slope: 0.0,    zone: '행복 휴게소 구간', icon: '🏪' },
+    { start: 2820, end: 3220, curv: -0.0024, slope: 0.010,  zone: '해안 대교 좌커브', icon: '🌉', isBridge: true },
+    { start: 3220, end: 3580, curv: 0.0024,  slope: -0.010, zone: '해안 대교 우커브', icon: '🌉', isBridge: true },
+    { start: 3580, end: 3960, curv: 0.0,     slope: 0.0,    zone: '전망대 졸음쉼터 구간', icon: '🅿️' },
+    { start: 3960, end: 4380, curv: -0.0025, slope: 0.014,  zone: '고속 연속 커브 구간', icon: '↖️' },
+    { start: 4380, end: 4800, curv: 0.0018,  slope: -0.012, zone: '피니시 고속 구간', icon: '🏁' }
+  ];
+
+  function wrapS(s) {
+    return ((s % COURSE_LEN) + COURSE_LEN) % COURSE_LEN;
+  }
+
+  function smoothstep01(t) {
+    const c = Math.max(0, Math.min(1, t));
+    return c * c * (3 - 2 * c);
+  }
+
   /**
-   * Three.js (r147) 기반 3D 무한 고속도로 드라이브 게임 엔진
+   * 4.8km 곡선·언덕·터널·대교·졸음쉼터·대형 휴게소가 포함된 3D 고속도로 주행 엔진
    */
   class DrivingGame {
-    constructor(containerEl, callbacks) {
+    constructor(containerEl, minimapCanvasEl, callbacks) {
+      // 이전 2-인자 시그니처 하위 호환 처리
+      if (typeof minimapCanvasEl === 'object' && minimapCanvasEl && !minimapCanvasEl.getContext) {
+        callbacks = minimapCanvasEl;
+        minimapCanvasEl = null;
+      }
+
       this.container = containerEl;
+      this.minimapCanvas = minimapCanvasEl || null;
+      this.minimapCtx = this.minimapCanvas ? this.minimapCanvas.getContext('2d') : null;
       this.callbacks = callbacks || {};
       this.cfg = global.GAME_CONFIG;
 
@@ -18,34 +94,59 @@
 
       this.playerCar = null;
       this.brakeLightMat = null;
-      this.roadLines = [];
-      this.sceneryItems = [];
+
+      // 동적 곡선 리본 메시들
+      this.roadMesh = null;
+      this.groundMesh = null;
+      this.leftRailMesh = null;
+      this.rightRailMesh = null;
+      this.centerLineMesh = null;
+      this.leftEdgeMesh = null;
+      this.rightEdgeMesh = null;
+      this.roadTexture = null;
+
+      // 곡선 투영 룩업 테이블
+      this.curveTable = [];
+      for (let i = 0; i < RIBBON_SLICES; i += 1) {
+        this.curveTable.push({ x: 0, y: 0, z: 0, heading: 0, s: 0, rightEdge: 11 });
+      }
+
+      // 풀링/고정 3D 오브젝트
+      this.laneDashes = [];
+      this.sceneryPool = [];
+      this.courseFeatures = [];
       this.trafficCars = [];
       this.coins = [];
-
-      // 공유 지오메트리 및 재질 (GC 부담 최소화)
       this.shared = {};
 
       // 런타임 상태
-      this.state = 'MENU'; // 'MENU' | 'PLAYING' | 'PAUSED' | 'GAMEOVER'
+      this.state = 'MENU';
+      this.playerS = 0;
+      this.lapCount = 1;
       this.speed = this.cfg.CRUISE_SPEED;
       this.currentAccel = 0;
       this.smoothThrottle = 0;
       this.smoothBrake = 0;
-      this.playerX = 0;
+      this.playerX = 2.6;
       this.score = 0;
       this.distance = 0;
       this.lives = this.cfg.INITIAL_LIVES;
+      this.maxLives = 5;
       this.invulnerableTimer = 0;
       this.shakeTimer = 0;
-      this.trafficSpawnTimer = 0.8;
-      this.coinSpawnTimer = 1.2;
+      this.trafficSpawnTimer = 1.0;
+      this.coinSpawnTimer = 1.4;
+      this.restedZonesThisLap = new Set();
 
       this.bestScore = this._loadBestScore();
 
       this._initThree();
-      this._buildEnvironment();
+      this._buildCurvedRibbonMeshes();
+      this._buildLaneDashPool();
+      this._buildSceneryPool();
+      this._buildCourseFeatures();
       this._buildPlayerCar();
+
       this._onResize = this._handleResize.bind(this);
       global.addEventListener('resize', this._onResize);
     }
@@ -57,14 +158,14 @@
       const THREE = global.THREE;
 
       this.scene = new THREE.Scene();
-      this.scene.background = new THREE.Color(0x0b1528);
-      this.scene.fog = new THREE.FogExp2(0x0b1528, 0.0082);
+      this.scene.background = new THREE.Color(0x60a5fa);
+      this.scene.fog = new THREE.Fog(0x93c5fd, 120, 275);
 
       const width = this.container.clientWidth || global.innerWidth;
       const height = this.container.clientHeight || global.innerHeight;
-      this.camera = new THREE.PerspectiveCamera(62, width / height, 0.1, 240);
-      this.camera.position.set(0, 4.4, 8.8);
-      this.camera.lookAt(0, 1.2, -18);
+      this.camera = new THREE.PerspectiveCamera(64, width / height, 0.1, 320);
+      this.camera.position.set(2.6, 4.6, 9.2);
+      this.camera.lookAt(2.6, 1.4, -22);
 
       this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
       this.renderer.setSize(width, height);
@@ -75,15 +176,17 @@
       this.container.innerHTML = '';
       this.container.appendChild(this.renderer.domElement);
 
-      // 조명 설정
-      const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 1.05);
+      const hemiLight = new THREE.HemisphereLight(0xf0f9ff, 0x334155, 1.05);
       this.scene.add(hemiLight);
 
-      const dirLight = new THREE.DirectionalLight(0xfff7ed, 1.15);
-      dirLight.position.set(18, 30, 16);
-      this.scene.add(dirLight);
+      const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.1);
+      sunLight.position.set(40, 75, 35);
+      this.scene.add(sunLight);
 
-      // 공유 지오메트리 준비
+      const fillLight = new THREE.DirectionalLight(0xbfdbfe, 0.4);
+      fillLight.position.set(-40, 40, -30);
+      this.scene.add(fillLight);
+
       this.shared.wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.34, 12);
       this.shared.wheelGeo.rotateZ(Math.PI / 2);
       this.shared.wheelMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
@@ -91,7 +194,7 @@
       this.shared.headlightMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
       this.shared.taillightMat = new THREE.MeshBasicMaterial({ color: 0xdc2626 });
 
-      this.shared.coinGeo = new THREE.CylinderGeometry(0.65, 0.65, 0.16, 16);
+      this.shared.coinGeo = new THREE.CylinderGeometry(0.7, 0.7, 0.18, 16);
       this.shared.coinGeo.rotateX(Math.PI / 2);
       this.shared.coinMat = new THREE.MeshLambertMaterial({
         color: 0xfacc15,
@@ -99,127 +202,488 @@
       });
     }
 
-    _buildEnvironment() {
+    _getSectionAt(s) {
+      const ws = wrapS(s);
+      for (let i = 0; i < COURSE_SECTIONS.length; i += 1) {
+        const sec = COURSE_SECTIONS[i];
+        if (ws >= sec.start && ws < sec.end) return sec;
+      }
+      return COURSE_SECTIONS[0];
+    }
+
+    _getCurvatureAndSlope(s) {
+      const ws = wrapS(s);
+      let curv = 0;
+      let slope = 0;
+      const blend = 48;
+
+      for (let i = 0; i < COURSE_SECTIONS.length; i += 1) {
+        const sec = COURSE_SECTIONS[i];
+        if (ws >= sec.start && ws < sec.end) {
+          // 구간 양 끝에서 부드럽게 감쇠해 곡률 급변(뚝 끊김) 방지
+          const fadeIn = smoothstep01((ws - sec.start) / blend);
+          const fadeOut = smoothstep01((sec.end - ws) / blend);
+          const w = Math.min(fadeIn, fadeOut);
+          curv = sec.curv * w;
+          slope = sec.slope * w;
+          break;
+        }
+      }
+      return { curv, slope };
+    }
+
+    _getRestZoneAt(s) {
+      const ws = wrapS(s);
+      for (let i = 0; i < REST_ZONES.length; i += 1) {
+        const rz = REST_ZONES[i];
+        if (ws >= rz.startS && ws <= rz.endS) return rz;
+      }
+      return null;
+    }
+
+    _getRightRoadEdge(s) {
+      const baseHalf = this.cfg.ROAD_WIDTH / 2; // 11m
+      const rz = this._getRestZoneAt(s);
+      if (!rz) return baseHalf;
+
+      const ws = wrapS(s);
+      if (ws < rz.startS + rz.rampLen) {
+        const t = smoothstep01((ws - rz.startS) / rz.rampLen);
+        return baseHalf + rz.bayWidth * t;
+      }
+      if (ws > rz.endS - rz.rampLen) {
+        const t = smoothstep01((rz.endS - ws) / rz.rampLen);
+        return baseHalf + rz.bayWidth * t;
+      }
+      return baseHalf + rz.bayWidth;
+    }
+
+    _createRibbonGeometry(sliceCount) {
       const THREE = global.THREE;
+      const geo = new THREE.BufferGeometry();
+      const positions = new Float32Array(sliceCount * 2 * 3);
+      const uvs = new Float32Array(sliceCount * 2 * 2);
+      const indices = [];
 
-      // 지면
-      const groundGeo = new THREE.PlaneGeometry(260, 320);
-      const groundMat = new THREE.MeshLambertMaterial({ color: 0x0f2419 });
-      const ground = new THREE.Mesh(groundGeo, groundMat);
-      ground.rotation.x = -Math.PI / 2;
-      ground.position.set(0, -0.05, -90);
-      this.scene.add(ground);
-
-      // 아스팔트 도로 (외부 텍스처 스크롤 지원)
-      const assets = global.AssetManager;
-      this.roadTexture = assets ? assets.getTiledTexture('asphalt', 3, 42) : null;
-      const roadGeo = new THREE.PlaneGeometry(this.cfg.ROAD_WIDTH, 320);
-      const roadMat = this.roadTexture
-        ? new THREE.MeshStandardMaterial({ map: this.roadTexture, roughness: 0.92, metalness: 0.05 })
-        : new THREE.MeshLambertMaterial({ color: 0x1e293b });
-      const road = new THREE.Mesh(roadGeo, roadMat);
-      road.rotation.x = -Math.PI / 2;
-      road.position.set(0, 0, -90);
-      this.scene.add(road);
-
-      // 도로 양측 실선 경계
-      const edgeGeo = new THREE.PlaneGeometry(0.24, 320);
-      const edgeMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-      [-this.cfg.ROAD_WIDTH / 2 + 0.35, this.cfg.ROAD_WIDTH / 2 - 0.35].forEach((x) => {
-        const edge = new THREE.Mesh(edgeGeo, edgeMat);
-        edge.rotation.x = -Math.PI / 2;
-        edge.position.set(x, 0.02, -90);
-        this.scene.add(edge);
-      });
-
-      // 가드레일
-      const railGeo = new THREE.BoxGeometry(0.35, 0.7, 320);
-      const railMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
-      [-this.cfg.ROAD_WIDTH / 2 - 0.6, this.cfg.ROAD_WIDTH / 2 + 0.6].forEach((x) => {
-        const rail = new THREE.Mesh(railGeo, railMat);
-        rail.position.set(x, 0.38, -90);
-        this.scene.add(rail);
-      });
-
-      // 점선 차선 (이동 스크롤용, 22m 4차선 기준)
-      const dashGeo = new THREE.PlaneGeometry(0.22, 3.8);
-      const dashMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
-      const centerMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
-      const dividerXs = [-5.2, 0, 5.2];
-
-      for (let z = 20; z >= -200; z -= 10) {
-        dividerXs.forEach((x) => {
-          const dash = new THREE.Mesh(dashGeo, x === 0 ? centerMat : dashMat);
-          dash.rotation.x = -Math.PI / 2;
-          dash.position.set(x, 0.02, z);
-          this.scene.add(dash);
-          this.roadLines.push(dash);
-        });
+      for (let i = 0; i < sliceCount; i += 1) {
+        uvs[i * 4 + 0] = 0;
+        uvs[i * 4 + 1] = i * 0.45;
+        uvs[i * 4 + 2] = 1;
+        uvs[i * 4 + 3] = i * 0.45;
+        if (i < sliceCount - 1) {
+          const a = i * 2;
+          const b = a + 1;
+          const c = a + 2;
+          const d = a + 3;
+          indices.push(a, b, c, b, d, c);
+        }
       }
 
-      // 가로등 및 도로변 나무/빌딩 풍경
-      const poleGeo = new THREE.CylinderGeometry(0.1, 0.14, 6.2, 6);
-      const poleMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
-      const lampGeo = new THREE.BoxGeometry(1.1, 0.2, 0.4);
-      const lampMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      return geo;
+    }
 
-      const trunkGeo = new THREE.CylinderGeometry(0.28, 0.38, 2.2, 6);
-      const trunkMat = new THREE.MeshLambertMaterial({ color: 0x451a03 });
-      const foliageGeo = new THREE.ConeGeometry(1.7, 4.4, 7);
-      const foliageMat = new THREE.MeshLambertMaterial({ color: 0x14532d });
+    _buildCurvedRibbonMeshes() {
+      const THREE = global.THREE;
+      const assets = global.AssetManager;
 
-      const treeKeys = ['tree_01', 'tree_02'];
-      for (let z = 15, idx = 0; z >= -205; z -= 22, idx += 1) {
-        [-1, 1].forEach((side) => {
-          const customLamp = assets ? assets.cloneModel('street_lamp') : null;
-          if (customLamp) {
-            customLamp.position.set(side * (this.cfg.ROAD_WIDTH / 2 + 1.5), 0, z);
-            customLamp.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
-            this.scene.add(customLamp);
-            this.sceneryItems.push(customLamp);
-          } else {
-            const lampGroup = new THREE.Group();
-            const pole = new THREE.Mesh(poleGeo, poleMat);
-            pole.position.y = 3.1;
-            lampGroup.add(pole);
+      // 1. 지면 / 교량 하부 수면 리본
+      this.groundMat = new THREE.MeshLambertMaterial({ color: 0x3b7a48, side: THREE.DoubleSide });
+      this.groundMesh = new THREE.Mesh(this._createRibbonGeometry(RIBBON_SLICES), this.groundMat);
+      this.groundMesh.frustumCulled = false;
+      this.scene.add(this.groundMesh);
 
-            const lamp = new THREE.Mesh(lampGeo, lampMat);
-            lamp.position.set(-side * 0.5, 6.1, 0);
-            lampGroup.add(lamp);
+      // 2. 아스팔트 4차선 + 휴게소/졸음쉼터 확장 리본
+      this.roadTexture = assets ? assets.getTiledTexture('asphalt', 3, 1) : null;
+      const roadMat = this.roadTexture
+        ? new THREE.MeshStandardMaterial({
+            map: this.roadTexture,
+            roughness: 0.9,
+            metalness: 0.05,
+            side: THREE.DoubleSide
+          })
+        : new THREE.MeshLambertMaterial({ color: 0x334155, side: THREE.DoubleSide });
 
-            lampGroup.position.set(side * (this.cfg.ROAD_WIDTH / 2 + 1.4), 0, z);
-            this.scene.add(lampGroup);
-            this.sceneryItems.push(lampGroup);
-          }
+      this.roadMesh = new THREE.Mesh(this._createRibbonGeometry(RIBBON_SLICES), roadMat);
+      this.roadMesh.frustumCulled = false;
+      this.scene.add(this.roadMesh);
 
-          const customTree = assets ? assets.cloneModel(treeKeys[idx % treeKeys.length]) : null;
-          if (customTree) {
-            customTree.position.set(
-              side * (this.cfg.ROAD_WIDTH / 2 + 7.5 + Math.random() * 6),
-              0,
-              z - Math.random() * 8
-            );
-            this.scene.add(customTree);
-            this.sceneryItems.push(customTree);
-          } else {
-            const treeGroup = new THREE.Group();
-            const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-            trunk.position.y = 1.1;
-            treeGroup.add(trunk);
+      // 3. 중앙 황색 실선 및 좌/우 차도 경계선 리본
+      const yellowMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide });
+      const whiteMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide });
 
-            const foliage = new THREE.Mesh(foliageGeo, foliageMat);
-            foliage.position.y = 4.0;
-            treeGroup.add(foliage);
+      this.centerLineMesh = new THREE.Mesh(this._createRibbonGeometry(RIBBON_SLICES), yellowMat);
+      this.centerLineMesh.frustumCulled = false;
+      this.scene.add(this.centerLineMesh);
 
-            treeGroup.position.set(
-              side * (this.cfg.ROAD_WIDTH / 2 + 5.5 + Math.random() * 7),
-              0,
-              z - Math.random() * 8
-            );
-            this.scene.add(treeGroup);
-            this.sceneryItems.push(treeGroup);
-          }
+      this.leftEdgeMesh = new THREE.Mesh(this._createRibbonGeometry(RIBBON_SLICES), whiteMat);
+      this.leftEdgeMesh.frustumCulled = false;
+      this.scene.add(this.leftEdgeMesh);
+
+      this.rightEdgeMesh = new THREE.Mesh(this._createRibbonGeometry(RIBBON_SLICES), whiteMat);
+      this.rightEdgeMesh.frustumCulled = false;
+      this.scene.add(this.rightEdgeMesh);
+
+      // 4. 좌/우 곡선 가드레일 리본 (휴게소/쉼터 구간에서 우측으로 자연스럽게 확장!)
+      const railMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8, side: THREE.DoubleSide });
+      this.leftRailMesh = new THREE.Mesh(this._createRibbonGeometry(RIBBON_SLICES), railMat);
+      this.leftRailMesh.frustumCulled = false;
+      this.scene.add(this.leftRailMesh);
+
+      this.rightRailMesh = new THREE.Mesh(this._createRibbonGeometry(RIBBON_SLICES), railMat);
+      this.rightRailMesh.frustumCulled = false;
+      this.scene.add(this.rightRailMesh);
+    }
+
+    _buildLaneDashPool() {
+      const THREE = global.THREE;
+      const dashGeo = new THREE.PlaneGeometry(0.22, 4.2);
+      dashGeo.rotateX(-Math.PI / 2);
+      const dashMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+
+      // 좌측/우측 편도 2차선 점선 (-5.2, +5.2)
+      for (let i = 0; i < 24; i += 1) {
+        [-5.2, 5.2].forEach((laneX) => {
+          const mesh = new THREE.Mesh(dashGeo, dashMat);
+          this.scene.add(mesh);
+          this.laneDashes.push({ mesh, laneX, offsetIdx: i });
         });
+      }
+    }
+
+    _buildSceneryPool() {
+      const THREE = global.THREE;
+      const assets = global.AssetManager;
+      const treeKeys = ['tree_01', 'tree_02'];
+
+      const fallbackTrunkGeo = new THREE.CylinderGeometry(0.28, 0.36, 2.2, 6);
+      const fallbackTrunkMat = new THREE.MeshLambertMaterial({ color: 0x5c2d0c });
+      const fallbackLeafGeo = new THREE.ConeGeometry(1.7, 4.4, 7);
+      const fallbackLeafMat = new THREE.MeshLambertMaterial({ color: 0x15803d });
+
+      const poleGeo = new THREE.CylinderGeometry(0.1, 0.14, 6.0, 6);
+      const poleMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
+      const lampGeo = new THREE.BoxGeometry(1.1, 0.2, 0.4);
+      const lampMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+
+      for (let i = 0; i < 14; i += 1) {
+        [-1, 1].forEach((side) => {
+          // 가로등
+          const customLamp = assets ? assets.cloneModel('street_lamp') : null;
+          let lampMesh = customLamp;
+          if (!lampMesh) {
+            lampMesh = new THREE.Group();
+            const pole = new THREE.Mesh(poleGeo, poleMat);
+            pole.position.y = 3.0;
+            lampMesh.add(pole);
+            const head = new THREE.Mesh(lampGeo, lampMat);
+            head.position.set(-side * 0.5, 5.9, 0);
+            lampMesh.add(head);
+          }
+          this.scene.add(lampMesh);
+          this.sceneryPool.push({ mesh: lampMesh, kind: 'lamp', side, slot: i });
+
+          // 가로수
+          const customTree = assets ? assets.cloneModel(treeKeys[i % treeKeys.length]) : null;
+          let treeMesh = customTree;
+          if (!treeMesh) {
+            treeMesh = new THREE.Group();
+            const t = new THREE.Mesh(fallbackTrunkGeo, fallbackTrunkMat);
+            t.position.y = 1.1;
+            treeMesh.add(t);
+            const f = new THREE.Mesh(fallbackLeafGeo, fallbackLeafMat);
+            f.position.y = 4.0;
+            treeMesh.add(f);
+          }
+          this.scene.add(treeMesh);
+          this.sceneryPool.push({ mesh: treeMesh, kind: 'tree', side, slot: i, extraOut: 5.5 + (i % 3) * 2.5 });
+        });
+      }
+    }
+
+    _createSignboardTexture(title, subtitle, bgHex) {
+      const THREE = global.THREE;
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 160;
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = bgHex || '#047857';
+      ctx.fillRect(0, 0, 512, 160);
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(10, 10, 492, 140);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 42px "Malgun Gothic", sans-serif';
+      ctx.fillText(title, 256, 74);
+
+      ctx.fillStyle = '#fef08a';
+      ctx.font = 'bold 28px "Malgun Gothic", sans-serif';
+      ctx.fillText(subtitle, 256, 124);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
+    _createOverheadGantry(title, subtitle, bgHex) {
+      const THREE = global.THREE;
+      const group = new THREE.Group();
+      const steelMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8 });
+
+      // 좌우 기둥 및 상단 트러스 빔 (22m 고속도로 횡단)
+      [-12.2, 12.2].forEach((x) => {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 8.8, 8), steelMat);
+        post.position.set(x, 4.4, 0);
+        group.add(post);
+      });
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(25.2, 0.45, 0.45), steelMat);
+      beam.position.set(0, 8.4, 0);
+      group.add(beam);
+
+      const signMat = new THREE.MeshBasicMaterial({
+        map: this._createSignboardTexture(title, subtitle, bgHex)
+      });
+      const board = new THREE.Mesh(new THREE.BoxGeometry(11.5, 3.4, 0.25), signMat);
+      board.position.set(1.5, 7.6, 0.25);
+      group.add(board);
+
+      return group;
+    }
+
+    _createTunnelArch() {
+      const THREE = global.THREE;
+      const group = new THREE.Group();
+      const wallMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+      const lightMat = new THREE.MeshBasicMaterial({ color: 0xfdba74 });
+
+      // 좌우 터널 벽 + 상단 곡면 아치
+      [-12.4, 12.4].forEach((x) => {
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(1.4, 8.5, 22), wallMat);
+        wall.position.set(x, 4.25, 0);
+        group.add(wall);
+      });
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(26.2, 1.4, 22), wallMat);
+      roof.position.set(0, 8.8, 0);
+      group.add(roof);
+
+      // 터널 내부 천장 오렌지 나트륨 조명등
+      [-5.5, 5.5].forEach((x) => {
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.22, 6.0), lightMat);
+        lamp.position.set(x, 8.0, 0);
+        group.add(lamp);
+      });
+
+      return group;
+    }
+
+    _createBridgePylon() {
+      const THREE = global.THREE;
+      const group = new THREE.Group();
+      const pylonMat = new THREE.MeshLambertMaterial({ color: 0xe11d48 });
+      const cableMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
+
+      [-12.6, 12.6].forEach((x) => {
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(1.5, 24, 1.8), pylonMat);
+        tower.position.set(x, 12, 0);
+        group.add(tower);
+      });
+      const crossTop = new THREE.Mesh(new THREE.BoxGeometry(26.8, 1.4, 1.4), pylonMat);
+      crossTop.position.set(0, 21.5, 0);
+      group.add(crossTop);
+
+      const crossMid = new THREE.Mesh(new THREE.BoxGeometry(26.8, 0.9, 1.0), cableMat);
+      crossMid.position.set(0, 14.5, 0);
+      group.add(crossMid);
+
+      return group;
+    }
+
+    _createDrowsyShelterFacility(title) {
+      const THREE = global.THREE;
+      const assets = global.AssetManager;
+      const group = new THREE.Group();
+
+      // 안내 입간판
+      const signMat = new THREE.MeshBasicMaterial({
+        map: this._createSignboardTexture(title, '우측 진입 · 감속 휴식 (+♥)', '#0369a1')
+      });
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(5.8, 2.0, 0.2), signMat);
+      sign.position.set(4.5, 3.8, 22);
+      group.add(sign);
+
+      const poleMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+      [2.2, 6.8].forEach((x) => {
+        const p = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 3.6, 6), poleMat);
+        p.position.set(x, 1.8, 22);
+        group.add(p);
+      });
+
+      // 정자 / 파고라 휴식 쉼터
+      const woodMat = new THREE.MeshLambertMaterial({ color: 0x92400e });
+      const roofMat = new THREE.MeshLambertMaterial({ color: 0x0f766e });
+      const shelterRoof = new THREE.Mesh(new THREE.ConeGeometry(4.4, 1.8, 4), roofMat);
+      shelterRoof.rotation.y = Math.PI / 4;
+      shelterRoof.position.set(8.5, 4.4, -6);
+      group.add(shelterRoof);
+
+      [
+        [6.4, -8.1], [10.6, -8.1], [6.4, -3.9], [10.6, -3.9]
+      ].forEach(([px, pz]) => {
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 3.5, 6), woodMat);
+        col.position.set(px, 1.75, pz);
+        group.add(col);
+      });
+
+      // 간이 화장실 부스
+      const booth = new THREE.Mesh(
+        new THREE.BoxGeometry(4.6, 3.4, 6.0),
+        new THREE.MeshLambertMaterial({ color: 0xe2e8f0 })
+      );
+      booth.position.set(9.0, 1.7, -22);
+      group.add(booth);
+
+      // 주차선 4칸
+      const lineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+      for (let k = -18; k <= 14; k += 8) {
+        const pLine = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 0.22), lineMat);
+        pLine.rotation.x = -Math.PI / 2;
+        pLine.position.set(2.5, 0.05, k);
+        group.add(pLine);
+      }
+
+      // 쉼터에 주차된 차량 1대
+      const parked = assets ? assets.cloneModel('ai_car_02') : null;
+      if (parked) {
+        parked.position.set(2.8, 0, -14);
+        parked.rotation.y = 0;
+        group.add(parked);
+      }
+
+      return group;
+    }
+
+    _createServiceAreaFacility() {
+      const THREE = global.THREE;
+      const assets = global.AssetManager;
+      const group = new THREE.Group();
+
+      // 대형 휴게소 입구 간판
+      const signMat = new THREE.MeshBasicMaterial({
+        map: this._createSignboardTexture('행복 고속도로 휴게소', '식당 · 주유소 · 전체 생명 회복', '#047857')
+      });
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(8.5, 2.8, 0.25), signMat);
+      sign.position.set(6.5, 5.2, 65);
+      group.add(sign);
+
+      // 휴게소 본관 건물 (외부 GLB 빌딩 활용)
+      const bld1 = assets ? assets.cloneModel('building_01') : null;
+      if (bld1) {
+        bld1.position.set(16.5, 0, 10);
+        bld1.rotation.y = -Math.PI / 2;
+        group.add(bld1);
+      } else {
+        const hall = new THREE.Mesh(
+          new THREE.BoxGeometry(12, 8, 36),
+          new THREE.MeshLambertMaterial({ color: 0xe2e8f0 })
+        );
+        hall.position.set(16.5, 4, 10);
+        group.add(hall);
+      }
+
+      const bld2 = assets ? assets.cloneModel('building_03') : null;
+      if (bld2) {
+        bld2.position.set(17.0, 0, -24);
+        bld2.rotation.y = -Math.PI / 2;
+        group.add(bld2);
+      }
+
+      // 주유소 캐노피 (파란/빨간 지붕 + 주유기 3대)
+      const canopyRoof = new THREE.Mesh(
+        new THREE.BoxGeometry(10.5, 0.9, 22),
+        new THREE.MeshLambertMaterial({ color: 0x0284c7 })
+      );
+      canopyRoof.position.set(10.5, 5.6, -62);
+      group.add(canopyRoof);
+
+      const stripeRoof = new THREE.Mesh(
+        new THREE.BoxGeometry(10.7, 0.3, 22.2),
+        new THREE.MeshBasicMaterial({ color: 0xf43f5e })
+      );
+      stripeRoof.position.set(10.5, 5.2, -62);
+      group.add(stripeRoof);
+
+      const pillarMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+      const pumpMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
+      [-55, -62, -69].forEach((pz) => {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.6, 5.2, 0.6), pillarMat);
+        pillar.position.set(10.5, 2.6, pz);
+        group.add(pillar);
+
+        const pump = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.8, 0.9), pumpMat);
+        pump.position.set(8.6, 0.9, pz);
+        group.add(pump);
+      });
+
+      // 넓은 주차장 주차선 + 주차된 차량들
+      const lineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+      for (let z = -30; z <= 36; z += 7.5) {
+        const line = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 0.24), lineMat);
+        line.rotation.x = -Math.PI / 2;
+        line.position.set(4.5, 0.05, z);
+        group.add(line);
+      }
+
+      const parkedKeys = ['ai_car_01', 'ai_car_02', 'ai_car_03'];
+      [28, 12, -14].forEach((pz, idx) => {
+        const pCar = assets ? assets.cloneModel(parkedKeys[idx % parkedKeys.length]) : null;
+        if (pCar) {
+          pCar.position.set(5.2, 0, pz);
+          pCar.rotation.y = Math.PI / 2;
+          group.add(pCar);
+        }
+      });
+
+      return group;
+    }
+
+    _buildCourseFeatures() {
+      const addFeature = (s, lateralX, mesh, maxVisibleAhead) => {
+        mesh.visible = false;
+        this.scene.add(mesh);
+        this.courseFeatures.push({
+          s: wrapS(s),
+          lateralX,
+          mesh,
+          maxVisibleAhead: maxVisibleAhead || 255
+        });
+      };
+
+      // 1. 한국형 고속도로 오버헤드 안내 표지판 (주요 지점 240m 전방)
+      addFeature(460,  0, this._createOverheadGantry('푸른숲 졸음쉼터 220m →', '우측 진입 · 안전 휴식', '#0369a1'));
+      addFeature(1460, 0, this._createOverheadGantry('백두산 터널 220m', '전방 곡선 터널 · 감속 주의', '#047857'));
+      addFeature(1940, 0, this._createOverheadGantry('행복 휴게소 240m ↗', '식당 · 주유소 · 차량 정비', '#047857'));
+      addFeature(2680, 0, this._createOverheadGantry('해안 대교 150m', '강변 연속 커브 구간', '#047857'));
+      addFeature(3380, 0, this._createOverheadGantry('전망대 졸음쉼터 220m →', '우측 진입 · 졸음운전 예방', '#0369a1'));
+
+      // 2. 졸음쉼터 2곳 & 대형 휴게소 1곳 3D 시설물
+      addFeature(840,  14.2, this._createDrowsyShelterFacility('푸른숲 졸음쉼터'), 265);
+      addFeature(2480, 14.5, this._createServiceAreaFacility(), 270);
+      addFeature(3770, 14.2, this._createDrowsyShelterFacility('전망대 졸음쉼터'), 265);
+
+      // 3. 백두산 터널 연속 아치 (s = 1710 ~ 2110, 22m 간격)
+      for (let ts = 1710; ts <= 2110; ts += 22) {
+        addFeature(ts, 0, this._createTunnelArch(), 260);
+      }
+
+      // 4. 해안 대교 주탑 (s = 2880 ~ 3520, 125m 간격)
+      for (let bs = 2880; bs <= 3520; bs += 125) {
+        addFeature(bs, 0, this._createBridgePylon(), 270);
       }
     }
 
@@ -253,10 +717,6 @@
         windshield.position.set(0, 1.18, 0.2);
         car.add(windshield);
 
-        const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.1, 0.35), accentMat);
-        spoiler.position.set(0, 1.12, 1.95);
-        car.add(spoiler);
-
         [-0.68, 0.68].forEach((x) => {
           const hl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.1), this.shared.headlightMat);
           hl.position.set(x, 0.66, -2.16);
@@ -266,20 +726,9 @@
           tl.position.set(x, 0.68, 2.16);
           car.add(tl);
         });
-
-        [
-          [-1.05, 0.42, -1.32],
-          [1.05, 0.42, -1.32],
-          [-1.05, 0.42, 1.32],
-          [1.05, 0.42, 1.32]
-        ].forEach((pos) => {
-          const wheel = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
-          wheel.position.set(pos[0], pos[1], pos[2]);
-          car.add(wheel);
-        });
       }
 
-      car.position.set(0, 0, 0);
+      car.position.set(this.playerX, 0, 0);
       this.scene.add(car);
       this.playerCar = car;
     }
@@ -297,47 +746,22 @@
         car.add(customAi);
       } else {
         const color = TRAFFIC_COLORS[Math.floor(Math.random() * TRAFFIC_COLORS.length)];
-        const isSuv = Math.random() > 0.6;
-        const bodyHeight = isSuv ? 0.95 : 0.68;
-        carLength = isSuv ? 4.5 : 4.1;
-
-        const bodyMat = new THREE.MeshLambertMaterial({ color });
-        const body = new THREE.Mesh(new THREE.BoxGeometry(1.95, bodyHeight, carLength), bodyMat);
-        body.position.y = 0.42 + bodyHeight / 2;
-        car.add(body);
-
-        const cabin = new THREE.Mesh(
-          new THREE.BoxGeometry(1.62, isSuv ? 0.65 : 0.52, carLength * 0.52),
-          this.shared.glassMat
+        const body = new THREE.Mesh(
+          new THREE.BoxGeometry(1.95, 0.72, carLength),
+          new THREE.MeshLambertMaterial({ color })
         );
-        cabin.position.set(0, 0.42 + bodyHeight + 0.25, 0.1);
-        car.add(cabin);
-
-        [-0.65, 0.65].forEach((x) => {
-          const tl = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.18, 0.08), this.shared.taillightMat);
-          tl.position.set(x, 0.72, carLength / 2 + 0.02);
-          car.add(tl);
-        });
-
-        [
-          [-1.0, 0.42, -1.3],
-          [1.0, 0.42, -1.3],
-          [-1.0, 0.42, 1.3],
-          [1.0, 0.42, 1.3]
-        ].forEach((pos) => {
-          const wheel = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
-          wheel.position.set(pos[0], pos[1], pos[2]);
-          car.add(wheel);
-        });
+        body.position.y = 0.78;
+        car.add(body);
       }
 
       const laneX = this.cfg.LANE_CENTERS[laneIndex];
-      car.position.set(laneX, 0, -175);
       this.scene.add(car);
 
       return {
         mesh: car,
         laneIndex,
+        laneX,
+        ds: 215, // 플레이어 전방 215m 지점에서 스폰
         speed: 14 + Math.random() * 14,
         halfWidth: 1.0,
         halfLength: carLength / 2,
@@ -346,12 +770,9 @@
     }
 
     _spawnTrafficWave() {
-      // 최근 스폰된 차선 확인하여 모든 4개 차선이 동시에 막히지 않도록 방지
       const busyLanes = new Set();
       this.trafficCars.forEach((tc) => {
-        if (tc.mesh.position.z < -135) {
-          busyLanes.add(tc.laneIndex);
-        }
+        if (tc.ds > 165) busyLanes.add(tc.laneIndex);
       });
 
       const availableLanes = [0, 1, 2, 3].filter((idx) => !busyLanes.has(idx));
@@ -366,38 +787,267 @@
       const laneIndex = Math.floor(Math.random() * this.cfg.LANE_COUNT);
       const laneX = this.cfg.LANE_CENTERS[laneIndex];
 
-      // 같은 위치에 차량이 있는지 확인
       const blocked = this.trafficCars.some(
-        (tc) => Math.abs(tc.mesh.position.x - laneX) < 1.5 && tc.mesh.position.z < -155
+        (tc) => Math.abs(tc.laneX - laneX) < 1.6 && tc.ds > 190
       );
       if (blocked) return;
 
       const mesh = new THREE.Mesh(this.shared.coinGeo, this.shared.coinMat);
-      mesh.position.set(laneX, 1.05, -175);
       this.scene.add(mesh);
-      this.coins.push({ mesh });
+      this.coins.push({ mesh, laneX, ds: 210 });
+    }
+
+    _rebuildCurveTable() {
+      // 슬라이스 BACK_SLICES가 ds = 0 (플레이어 위치)
+      const zeroIdx = BACK_SLICES;
+      this.curveTable[zeroIdx].x = 0;
+      this.curveTable[zeroIdx].y = 0;
+      this.curveTable[zeroIdx].z = 0;
+      this.curveTable[zeroIdx].heading = 0;
+      this.curveTable[zeroIdx].s = this.playerS;
+      this.curveTable[zeroIdx].rightEdge = this._getRightRoadEdge(this.playerS);
+
+      // 전방 투영 적분
+      let x = 0;
+      let y = 0;
+      let heading = 0;
+      for (let i = zeroIdx + 1; i < RIBBON_SLICES; i += 1) {
+        const ds = (i - zeroIdx) * SLICE_STEP;
+        const sampleS = this.playerS + ds;
+        const { curv, slope } = this._getCurvatureAndSlope(sampleS);
+        heading += curv * SLICE_STEP;
+        x += Math.sin(heading) * SLICE_STEP;
+        y += slope * SLICE_STEP;
+
+        const pt = this.curveTable[i];
+        pt.x = x;
+        pt.y = y;
+        pt.z = -ds;
+        pt.heading = heading;
+        pt.s = sampleS;
+        pt.rightEdge = this._getRightRoadEdge(sampleS);
+      }
+
+      // 후방 투영 적분
+      x = 0;
+      y = 0;
+      heading = 0;
+      for (let i = zeroIdx - 1; i >= 0; i -= 1) {
+        const ds = (i - zeroIdx) * SLICE_STEP;
+        const sampleS = this.playerS + ds;
+        const { curv, slope } = this._getCurvatureAndSlope(sampleS);
+        heading -= curv * SLICE_STEP;
+        x -= Math.sin(heading) * SLICE_STEP;
+        y -= slope * SLICE_STEP;
+
+        const pt = this.curveTable[i];
+        pt.x = x;
+        pt.y = y;
+        pt.z = -ds;
+        pt.heading = heading;
+        pt.s = sampleS;
+        pt.rightEdge = this._getRightRoadEdge(sampleS);
+      }
+    }
+
+    _projectPoint(ds, lateralX, localY) {
+      const fIdx = BACK_SLICES + ds / SLICE_STEP;
+      const clamped = Math.max(0, Math.min(RIBBON_SLICES - 1.001, fIdx));
+      const i0 = Math.floor(clamped);
+      const t = clamped - i0;
+      const p0 = this.curveTable[i0];
+      const p1 = this.curveTable[i0 + 1];
+
+      const cx = p0.x + (p1.x - p0.x) * t;
+      const cy = p0.y + (p1.y - p0.y) * t;
+      const cz = p0.z + (p1.z - p0.z) * t;
+      const heading = p0.heading + (p1.heading - p0.heading) * t;
+      const rightEdge = p0.rightEdge + (p1.rightEdge - p0.rightEdge) * t;
+
+      return {
+        x: cx + lateralX * Math.cos(heading),
+        y: cy + (localY || 0),
+        z: cz,
+        heading,
+        rightEdge
+      };
+    }
+
+    _updateRibbonMeshes() {
+      const halfRoad = this.cfg.ROAD_WIDTH / 2; // 11m
+      const curSec = this._getSectionAt(this.playerS);
+
+      // 대교 구간에서는 지면이 푸른 강물로 전환
+      this.groundMat.color.setHex(curSec.isBridge ? 0x1d4ed8 : 0x3b7a48);
+
+      const writeStrip = (mesh, leftFn, rightFn, yFn, uvShift) => {
+        const pos = mesh.geometry.attributes.position.array;
+        const uv = mesh.geometry.attributes.uv.array;
+        for (let i = 0; i < RIBBON_SLICES; i += 1) {
+          const pt = this.curveTable[i];
+          const cosH = Math.cos(pt.heading);
+          const lx = leftFn(pt);
+          const rx = rightFn(pt);
+          const ly = yFn ? yFn(pt, 0) : pt.y;
+          const ry = yFn ? yFn(pt, 1) : pt.y;
+
+          const base = i * 6;
+          pos[base + 0] = pt.x + lx * cosH;
+          pos[base + 1] = ly;
+          pos[base + 2] = pt.z;
+
+          pos[base + 3] = pt.x + rx * cosH;
+          pos[base + 4] = ry;
+          pos[base + 5] = pt.z;
+
+          if (uvShift !== undefined) {
+            const v = (pt.s * 0.12);
+            uv[i * 4 + 1] = v;
+            uv[i * 4 + 3] = v;
+          }
+        }
+        mesh.geometry.attributes.position.needsUpdate = true;
+        if (uvShift !== undefined) {
+          mesh.geometry.attributes.uv.needsUpdate = true;
+        }
+      };
+
+      // 1. 지면/강물 리본
+      writeStrip(
+        this.groundMesh,
+        () => -150,
+        () => 160,
+        (pt) => pt.y - (curSec.isBridge ? 5.5 : 0.12)
+      );
+
+      // 2. 아스팔트 도로 + 우측 쉼터/휴게소 확장 베이 리본
+      writeStrip(
+        this.roadMesh,
+        () => -halfRoad,
+        (pt) => pt.rightEdge,
+        (pt) => pt.y,
+        true
+      );
+
+      // 3. 중앙선 및 좌/우 경계선
+      writeStrip(this.centerLineMesh, () => -0.15, () => 0.15, (pt) => pt.y + 0.03);
+      writeStrip(this.leftEdgeMesh, () => -halfRoad + 0.35, () => -halfRoad + 0.65, (pt) => pt.y + 0.03);
+      writeStrip(this.rightEdgeMesh, () => halfRoad - 0.65, () => halfRoad - 0.35, (pt) => pt.y + 0.03);
+
+      // 4. 좌/우 수직 가드레일 리본 (우측 가드레일은 휴게소/쉼터 외곽선을 따라 확장)
+      writeStrip(
+        this.leftRailMesh,
+        () => -halfRoad - 0.6,
+        () => -halfRoad - 0.6,
+        (pt, side) => pt.y + (side === 0 ? 0.0 : 0.85)
+      );
+      writeStrip(
+        this.rightRailMesh,
+        (pt) => pt.rightEdge + 0.6,
+        (pt) => pt.rightEdge + 0.6,
+        (pt, side) => pt.y + (side === 0 ? 0.0 : 0.85)
+      );
+    }
+
+    _updateWorldObjects() {
+      const halfRoad = this.cfg.ROAD_WIDTH / 2;
+
+      // 1. 차선 점선 배치
+      const dashSpacing = 11;
+      const baseDashS = Math.floor(this.playerS / dashSpacing) * dashSpacing;
+      for (let i = 0; i < this.laneDashes.length; i += 1) {
+        const d = this.laneDashes[i];
+        const ds = baseDashS + d.offsetIdx * dashSpacing - this.playerS;
+        if (ds < -16 || ds > 250) {
+          d.mesh.visible = false;
+          continue;
+        }
+        d.mesh.visible = true;
+        const p = this._projectPoint(ds, d.laneX, 0.03);
+        d.mesh.position.set(p.x, p.y, p.z);
+        d.mesh.rotation.y = -p.heading;
+      }
+
+      // 2. 도로변 가로등·가로수 배치 (터널/대교/쉼터 구역 자동 회피)
+      const propSpacing = 20;
+      const basePropS = Math.floor(this.playerS / propSpacing) * propSpacing;
+      for (let i = 0; i < this.sceneryPool.length; i += 1) {
+        const item = this.sceneryPool[i];
+        const worldS = basePropS + item.slot * propSpacing;
+        const ds = worldS - this.playerS;
+        if (ds < -20 || ds > 255) {
+          item.mesh.visible = false;
+          continue;
+        }
+
+        const sec = this._getSectionAt(worldS);
+        if (sec.isTunnel || (sec.isBridge && item.kind === 'tree')) {
+          item.mesh.visible = false;
+          continue;
+        }
+
+        const pInfo = this._projectPoint(ds, 0, 0);
+        const edgeX = item.side > 0 ? pInfo.rightEdge : halfRoad;
+        const lat =
+          item.kind === 'lamp'
+            ? item.side * (edgeX + 1.4)
+            : item.side * (edgeX + item.extraOut);
+
+        const p = this._projectPoint(ds, lat, 0);
+        item.mesh.visible = true;
+        item.mesh.position.set(p.x, p.y, p.z);
+        item.mesh.rotation.y =
+          item.kind === 'lamp'
+            ? -p.heading + (item.side > 0 ? -Math.PI / 2 : Math.PI / 2)
+            : -p.heading;
+      }
+
+      // 3. 코스 고정 시설물 (표지판, 졸음쉼터, 휴게소, 터널 아치, 대교 주탑)
+      const curModS = wrapS(this.playerS);
+      for (let i = 0; i < this.courseFeatures.length; i += 1) {
+        const feat = this.courseFeatures[i];
+        let ds = feat.s - curModS;
+        if (ds < -COURSE_LEN / 2) ds += COURSE_LEN;
+        if (ds > COURSE_LEN / 2) ds -= COURSE_LEN;
+
+        if (ds < -22 || ds > feat.maxVisibleAhead) {
+          feat.mesh.visible = false;
+          continue;
+        }
+
+        const p = this._projectPoint(ds, feat.lateralX, 0);
+        feat.mesh.visible = true;
+        feat.mesh.position.set(p.x, p.y, p.z);
+        feat.mesh.rotation.y = -p.heading;
+      }
     }
 
     startNewRun() {
       this._clearDynamicEntities();
+      this.playerS = 0;
+      this.lapCount = 1;
       this.speed = this.cfg.CRUISE_SPEED;
       this.currentAccel = 0;
       this.smoothThrottle = 0;
       this.smoothBrake = 0;
-      this.playerX = 0;
+      this.playerX = 2.6;
       this.score = 0;
       this.distance = 0;
       this.lives = this.cfg.INITIAL_LIVES;
       this.invulnerableTimer = 0;
       this.shakeTimer = 0;
-      this.trafficSpawnTimer = 0.7;
-      this.coinSpawnTimer = 1.1;
+      this.trafficSpawnTimer = 1.0;
+      this.coinSpawnTimer = 1.4;
+      this.restedZonesThisLap.clear();
 
       this.playerCar.visible = true;
-      this.playerCar.position.set(0, 0, 0);
+      this.playerCar.position.set(this.playerX, 0, 0);
       this.playerCar.rotation.set(0, 0, 0);
 
       this.state = 'PLAYING';
+      this._rebuildCurveTable();
+      this._updateRibbonMeshes();
+      this._updateWorldObjects();
       this._emitHud(0, 0, 0);
     }
 
@@ -409,23 +1059,21 @@
     returnToMenu() {
       this._clearDynamicEntities();
       this.state = 'MENU';
-      this.playerX = 0;
+      this.playerX = 2.6;
       this.speed = this.cfg.CRUISE_SPEED;
       this.playerCar.visible = true;
-      this.playerCar.position.set(0, 0, 0);
+      this.playerCar.position.set(this.playerX, 0, 0);
       this.playerCar.rotation.set(0, 0, 0);
     }
 
-    /**
-     * 매 프레임(60fps) 업데이트 및 렌더링
-     * @param {number} dt 경과 시간(초)
-     * @param {{steer: number, steerDeg: number, throttle: number, brake: number}} input
-     */
     update(dt, input) {
       const clampedDt = Math.min(dt, 0.05);
 
       if (this.state === 'MENU') {
-        this._scrollWorld(16 * clampedDt);
+        this.playerS += 18 * clampedDt;
+        this._rebuildCurveTable();
+        this._updateRibbonMeshes();
+        this._updateWorldObjects();
         this.renderer.render(this.scene, this.camera);
         return;
       }
@@ -435,7 +1083,12 @@
         return;
       }
 
-      // 1. 비대칭 페달 램프 및 Jerk 제한 물리 갱신 (부드러운 가속 + 신속한 제동)
+      const activeRestZone = this._getRestZoneAt(this.playerS);
+      const isInRestBay = Boolean(activeRestZone && this.playerX > 11.2);
+      // 쉼터/휴게소 내부에서는 0 km/h 완전 정차 휴식 허용!
+      const effectiveMinSpeed = isInRestBay ? 0 : this.cfg.MIN_SPEED;
+
+      // 1. 비대칭 페달 램프 및 Jerk 제한 물리 (부드러운 가속 + 신속한 제동)
       const rawThrottle = Math.max(0, Math.min(1, input.throttle || 0));
       const rawBrake = Math.max(0, Math.min(1, input.brake || 0));
       const accelRampUp = this.cfg.PEDAL_RAMP_UP || 1.5;
@@ -455,11 +1108,14 @@
 
       let targetAccel = 0;
       if (this.smoothBrake > 0.05) {
-        const minEase = 0.6 + 0.4 * Math.min(1, Math.max(0, this.speed - this.cfg.MIN_SPEED) / 6);
+        const minEase = 0.55 + 0.45 * Math.min(1, Math.max(0, this.speed - effectiveMinSpeed) / 6);
         targetAccel = -this.cfg.BRAKE_RATE * this.smoothBrake * minEase;
       } else if (this.smoothThrottle > 0.05) {
         const topEase = Math.min(1, Math.max(0.15, (this.cfg.MAX_SPEED - this.speed) / 10));
         targetAccel = this.cfg.ACCEL_RATE * this.smoothThrottle * topEase;
+      } else if (isInRestBay) {
+        // 쉼터 내부에서는 자연스럽게 서행/정차
+        targetAccel = this.speed > 0.1 ? -this.cfg.COAST_DECEL * 1.1 : 0;
       } else if (this.speed > this.cfg.CRUISE_SPEED) {
         targetAccel = -Math.min(this.cfg.COAST_DECEL, (this.speed - this.cfg.CRUISE_SPEED) * 0.9);
       } else if (this.speed < this.cfg.CRUISE_SPEED) {
@@ -472,45 +1128,76 @@
       const jerkAlpha = Math.min(1, smoothRate * clampedDt);
       this.currentAccel += (targetAccel - this.currentAccel) * jerkAlpha;
       this.speed += this.currentAccel * clampedDt;
-      this.speed = Math.max(this.cfg.MIN_SPEED, Math.min(this.cfg.MAX_SPEED, this.speed));
+      this.speed = Math.max(effectiveMinSpeed, Math.min(this.cfg.MAX_SPEED, this.speed));
 
-      // 브레이크등 점등 효과
-      this.brakeLightMat.color.setHex(this.smoothBrake > 0.1 ? 0xff1e42 : 0x7f1d1d);
+      this.brakeLightMat.color.setHex(this.smoothBrake > 0.1 || this.speed < 0.5 ? 0xff1e42 : 0x7f1d1d);
 
-      // 2. 좌우 조향 물리
-      const speedFactor = 0.65 + (this.speed / this.cfg.MAX_SPEED) * 0.55;
-      this.playerX += input.steer * this.cfg.LATERAL_SPEED * speedFactor * clampedDt;
-      this.playerX = Math.max(-this.cfg.MAX_PLAYER_X, Math.min(this.cfg.MAX_PLAYER_X, this.playerX));
+      // 2. 좌우 조향 + 실제 곡선 고속도로 원심력 드리프트
+      const { curv } = this._getCurvatureAndSlope(this.playerS);
+      const speedFactor = 0.55 + (this.speed / this.cfg.MAX_SPEED) * 0.6;
+      const centrifugalDrift = curv * this.speed * this.speed * 0.026;
+      this.playerX += (input.steer * this.cfg.LATERAL_SPEED * speedFactor - centrifugalDrift) * clampedDt;
 
-      this.playerCar.position.x = this.playerX;
+      // 우측 도로 경계는 졸음쉼터/휴게소 구간에서 자동으로 넓게 확장!
+      const leftLimit = -this.cfg.MAX_PLAYER_X;
+      const rightLimit = this._getRightRoadEdge(this.playerS) - 1.5;
+      this.playerX = Math.max(leftLimit, Math.min(rightLimit, this.playerX));
+
+      this.playerCar.position.set(this.playerX, 0, 0);
       this.playerCar.rotation.y = -input.steer * 0.14;
       this.playerCar.rotation.z = -input.steer * 0.07;
 
-      // 무적 깜빡임 타이머
-      if (this.invulnerableTimer > 0) {
-        this.invulnerableTimer = Math.max(0, this.invulnerableTimer - clampedDt);
-        this.playerCar.visible = Math.floor(this.invulnerableTimer * 14) % 2 === 0;
-        if (this.invulnerableTimer === 0) {
-          this.playerCar.visible = true;
+      // 3. 졸음쉼터 / 대형 휴게소 휴식·정비 보너스 체크
+      if (isInRestBay && this.speed < 9.5 && !this.restedZonesThisLap.has(activeRestZone.id)) {
+        this.restedZonesThisLap.add(activeRestZone.id);
+        this.score += activeRestZone.bonus;
+        if (activeRestZone.healFull) {
+          this.lives = this.maxLives;
+        } else {
+          this.lives = Math.min(this.maxLives, this.lives + 1);
+        }
+        if (typeof this.callbacks.onSafeStop === 'function') {
+          const msg = activeRestZone.healFull
+            ? `⛽ ${activeRestZone.name} 정비·휴식 완료! 생명 전체 회복 +${activeRestZone.bonus}`
+            : `☕ ${activeRestZone.name} 휴식 완료! 생명 +1 · +${activeRestZone.bonus}`;
+          this.callbacks.onSafeStop(activeRestZone.bonus, msg);
         }
       }
 
-      // 3. 거리 & 점수 누적
-      const travelDz = this.speed * clampedDt;
-      this.distance += travelDz;
-      this.score += travelDz * (1 + (this.speed / this.cfg.MAX_SPEED) * 1.5);
+      if (this.invulnerableTimer > 0) {
+        this.invulnerableTimer = Math.max(0, this.invulnerableTimer - clampedDt);
+        this.playerCar.visible = Math.floor(this.invulnerableTimer * 14) % 2 === 0;
+        if (this.invulnerableTimer === 0) this.playerCar.visible = true;
+      }
 
-      // 4. 도로 및 풍경 스크롤
-      this._scrollWorld(travelDz);
+      // 4. 주행 거리·랩 완주 보너스·점수 갱신
+      const travelDs = this.speed * clampedDt;
+      const prevLap = Math.floor(this.playerS / COURSE_LEN);
+      this.playerS += travelDs;
+      const newLap = Math.floor(this.playerS / COURSE_LEN);
+      if (newLap > prevLap) {
+        this.lapCount = newLap + 1;
+        this.restedZonesThisLap.clear();
+        this.score += 2000;
+        if (typeof this.callbacks.onSafeStop === 'function') {
+          this.callbacks.onSafeStop(2000, `🏁 4.8km 고속도로 ${prevLap + 1}바퀴 완주! +2,000`);
+        }
+      }
 
-      // 5. 장애물 차량 및 코인 생성/업데이트
+      this.distance += travelDs;
+      this.score += travelDs * (1 + (this.speed / this.cfg.MAX_SPEED) * 1.4);
+
+      // 5. 곡선 룩업 테이블, 리본 메시, 시설물, 트래픽, 코인 갱신
+      this._rebuildCurveTable();
+      this._updateRibbonMeshes();
+      this._updateWorldObjects();
       this._updateSpawners(clampedDt);
       this._updateTraffic(clampedDt);
       this._updateCoins(clampedDt);
 
-      // 6. 동적 카메라 (속도감 FOV + 충돌 진동)
-      const speedRatio = (this.speed - this.cfg.MIN_SPEED) / (this.cfg.MAX_SPEED - this.cfg.MIN_SPEED);
-      const targetFov = 60 + speedRatio * 14;
+      // 6. 동적 카메라 (곡선 앞방향 선회 응시 + 속도 FOV + 충돌 진동)
+      const speedRatio = Math.max(0, Math.min(1, this.speed / this.cfg.MAX_SPEED));
+      const targetFov = 61 + speedRatio * 13;
       this.camera.fov += (targetFov - this.camera.fov) * 0.08;
       this.camera.updateProjectionMatrix();
 
@@ -518,69 +1205,58 @@
       let shakeY = 0;
       if (this.shakeTimer > 0) {
         this.shakeTimer = Math.max(0, this.shakeTimer - clampedDt);
-        const mag = this.shakeTimer * 0.7;
+        const mag = this.shakeTimer * 0.65;
         shakeX = (Math.random() - 0.5) * mag;
         shakeY = (Math.random() - 0.5) * mag;
       }
 
-      this.camera.position.x += (this.playerX * 0.62 - this.camera.position.x) * 0.12 + shakeX;
-      this.camera.position.y = 4.4 + shakeY;
-      this.camera.lookAt(this.playerX * 0.4, 1.15, -20);
+      const aheadPt = this._projectPoint(32, this.playerX * 0.45, 1.3);
+      this.camera.position.x += (this.playerX * 0.72 - this.camera.position.x) * 0.14 + shakeX;
+      this.camera.position.y = 4.6 + shakeY;
+      this.camera.position.z = 9.2;
+      this.camera.lookAt(aheadPt.x, aheadPt.y, aheadPt.z);
 
       this.renderer.render(this.scene, this.camera);
-      this._emitHud(input.steerDeg, input.throttle, input.brake);
-    }
-
-    _scrollWorld(dz) {
-      if (this.roadTexture) {
-        this.roadTexture.offset.y += dz * 0.13;
-      }
-
-      for (let i = 0; i < this.roadLines.length; i += 1) {
-        const line = this.roadLines[i];
-        line.position.z += dz;
-        if (line.position.z > 22) {
-          line.position.z -= 220;
-        }
-      }
-
-      for (let i = 0; i < this.sceneryItems.length; i += 1) {
-        const item = this.sceneryItems[i];
-        item.position.z += dz;
-        if (item.position.z > 20) {
-          item.position.z -= 220;
-        }
-      }
+      this._renderHighwayMinimap();
+      this._emitHud(input.steerDeg, this.smoothThrottle, this.smoothBrake);
     }
 
     _updateSpawners(dt) {
-      // 속도가 높을수록 난이도(스폰 빈도) 점진적 상승
-      const difficulty = Math.min(1, this.distance / 2500);
+      const difficulty = Math.min(1, this.distance / 3500);
       this.trafficSpawnTimer -= dt;
       if (this.trafficSpawnTimer <= 0) {
         this._spawnTrafficWave();
         const span = this.cfg.TRAFFIC_MAX_SPAWN_SEC - this.cfg.TRAFFIC_MIN_SPAWN_SEC;
         this.trafficSpawnTimer =
-          this.cfg.TRAFFIC_MIN_SPAWN_SEC + (1 - difficulty * 0.65) * Math.random() * span;
+          this.cfg.TRAFFIC_MIN_SPAWN_SEC + (1 - difficulty * 0.55) * Math.random() * span;
       }
 
       this.coinSpawnTimer -= dt;
       if (this.coinSpawnTimer <= 0) {
         this._spawnCoin();
-        this.coinSpawnTimer = this.cfg.COIN_SPAWN_SEC * (0.8 + Math.random() * 0.5);
+        this.coinSpawnTimer = this.cfg.COIN_SPAWN_SEC * (0.85 + Math.random() * 0.5);
       }
     }
 
     _updateTraffic(dt) {
       for (let i = this.trafficCars.length - 1; i >= 0; i -= 1) {
         const tc = this.trafficCars[i];
-        const relSpeed = Math.max(6, this.speed - tc.speed);
-        tc.mesh.position.z += relSpeed * dt;
+        const relSpeed = this.speed - tc.speed;
+        tc.ds -= relSpeed * dt;
 
-        const dx = Math.abs(tc.mesh.position.x - this.playerX);
-        const dz = Math.abs(tc.mesh.position.z);
+        if (tc.ds < -24 || tc.ds > 250) {
+          this.scene.remove(tc.mesh);
+          this.trafficCars.splice(i, 1);
+          continue;
+        }
 
-        // 충돌 판정 (AABB)
+        const p = this._projectPoint(tc.ds, tc.laneX, 0);
+        tc.mesh.position.set(p.x, p.y, p.z);
+        tc.mesh.rotation.y = -p.heading;
+
+        const dx = Math.abs(tc.laneX - this.playerX);
+        const dz = Math.abs(tc.ds);
+
         if (dx < 1.0 + tc.halfWidth - 0.25 && dz < 2.1 + tc.halfLength - 0.35) {
           if (this.invulnerableTimer <= 0) {
             this._handleCollision(i);
@@ -588,12 +1264,11 @@
           }
         }
 
-        // 니어미스 보너스 판정 (고속 근접 추월)
         if (
           !tc.nearMissAwarded &&
-          tc.mesh.position.z > 2.8 &&
+          tc.ds < -2.8 &&
           dx < this.cfg.NEAR_MISS_DIST_X &&
-          this.speed > 32
+          this.speed > 30
         ) {
           tc.nearMissAwarded = true;
           this.score += this.cfg.NEAR_MISS_BONUS;
@@ -601,36 +1276,31 @@
             this.callbacks.onNearMiss(this.cfg.NEAR_MISS_BONUS);
           }
         }
-
-        if (tc.mesh.position.z > 24) {
-          this.scene.remove(tc.mesh);
-          this.trafficCars.splice(i, 1);
-        }
       }
     }
 
     _updateCoins(dt) {
       for (let i = this.coins.length - 1; i >= 0; i -= 1) {
         const coin = this.coins[i];
-        coin.mesh.position.z += this.speed * dt;
+        coin.ds -= this.speed * dt;
         coin.mesh.rotation.y += 3.5 * dt;
 
-        const dx = Math.abs(coin.mesh.position.x - this.playerX);
-        const dz = Math.abs(coin.mesh.position.z);
+        if (coin.ds < -20 || coin.ds > 250) {
+          this.scene.remove(coin.mesh);
+          this.coins.splice(i, 1);
+          continue;
+        }
 
-        if (dx < 1.55 && dz < 2.2) {
+        const p = this._projectPoint(coin.ds, coin.laneX, 1.05);
+        coin.mesh.position.set(p.x, p.y, p.z);
+
+        if (Math.abs(coin.laneX - this.playerX) < 1.6 && Math.abs(coin.ds) < 2.3) {
           this.score += this.cfg.COIN_BONUS;
           this.scene.remove(coin.mesh);
           this.coins.splice(i, 1);
           if (typeof this.callbacks.onCoin === 'function') {
             this.callbacks.onCoin(this.cfg.COIN_BONUS);
           }
-          continue;
-        }
-
-        if (coin.mesh.position.z > 20) {
-          this.scene.remove(coin.mesh);
-          this.coins.splice(i, 1);
         }
       }
     }
@@ -641,9 +1311,10 @@
       this.trafficCars.splice(trafficIndex, 1);
 
       this.lives -= 1;
-      this.speed = Math.max(this.cfg.MIN_SPEED, this.speed * 0.55);
+      this.speed = Math.max(this.cfg.MIN_SPEED, this.speed * 0.6);
+      this.currentAccel = 0;
       this.invulnerableTimer = this.cfg.INVULNERABLE_SEC;
-      this.shakeTimer = 0.45;
+      this.shakeTimer = 0.42;
 
       if (typeof this.callbacks.onCrash === 'function') {
         this.callbacks.onCrash(this.lives);
@@ -673,10 +1344,111 @@
       this.coins = [];
     }
 
+    _getHighwayNavInfo() {
+      const ws = wrapS(this.playerS);
+      const sec = this._getSectionAt(ws);
+      const activeRest = this._getRestZoneAt(ws);
+
+      if (activeRest) {
+        const inside = this.playerX > 11.2;
+        return {
+          icon: activeRest.type === 'SERVICE' ? '🏪' : '🅿️',
+          text: inside
+            ? `${activeRest.name} 진입 중 · 감속/정차 시 휴식 회복`
+            : `${activeRest.name} 통과 중 (우측 차로 진입 가능)`,
+          badge: `${Math.round((ws / COURSE_LEN) * 100)}% (${this.lapCount}랩)`
+        };
+      }
+
+      // 전방 420m 이내 다가오는 졸음쉼터/휴게소 안내 우선 표시
+      for (let i = 0; i < REST_ZONES.length; i += 1) {
+        const rz = REST_ZONES[i];
+        let dist = rz.startS - ws;
+        if (dist < 0) dist += COURSE_LEN;
+        if (dist > 0 && dist <= 420) {
+          return {
+            icon: rz.type === 'SERVICE' ? '🏪' : '🅿️',
+            text: `전방 ${Math.round(dist)}m ${rz.name} → 우측 진입`,
+            badge: `${sec.zone}`
+          };
+        }
+      }
+
+      return {
+        icon: sec.icon,
+        text: `${sec.zone} (${(ws / 1000).toFixed(1)} / ${(COURSE_LEN / 1000).toFixed(1)} km)`,
+        badge: `${this.lapCount}바퀴째`
+      };
+    }
+
+    _renderHighwayMinimap() {
+      if (!this.minimapCtx || !this.minimapCanvas) return;
+      const ctx = this.minimapCtx;
+      const w = this.minimapCanvas.width;
+      const h = this.minimapCanvas.height;
+
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, w, h);
+
+      // 전방 240m 곡선 도로 레이더 표시
+      const scaleX = 1.35;
+      const scaleZ = (h - 28) / 240;
+      const toMx = (wx) => w * 0.5 + wx * scaleX;
+      const toMy = (ds) => h - 18 - ds * scaleZ;
+
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      for (let i = BACK_SLICES; i < RIBBON_SLICES; i += 2) {
+        const pt = this.curveTable[i];
+        const ds = -pt.z;
+        const lx = toMx(pt.x - 11);
+        const ly = toMy(ds);
+        if (i === BACK_SLICES) ctx.moveTo(lx, ly);
+        else ctx.lineTo(lx, ly);
+      }
+      for (let i = RIBBON_SLICES - 1; i >= BACK_SLICES; i -= 2) {
+        const pt = this.curveTable[i];
+        const ds = -pt.z;
+        ctx.lineTo(toMx(pt.x + pt.rightEdge), toMy(ds));
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // 쉼터/휴게소 확장 구역 강조 표시
+      for (let i = BACK_SLICES; i < RIBBON_SLICES; i += 2) {
+        const pt = this.curveTable[i];
+        if (pt.rightEdge > 12.5) {
+          ctx.fillStyle = 'rgba(34, 197, 94, 0.45)';
+          ctx.fillRect(toMx(pt.x + 11), toMy(-pt.z) - 2, (pt.rightEdge - 11) * scaleX, 4);
+        }
+      }
+
+      // 주변 트래픽 차량 점
+      ctx.fillStyle = '#f87171';
+      this.trafficCars.forEach((tc) => {
+        if (tc.ds < 0 || tc.ds > 235) return;
+        const p = this._projectPoint(tc.ds, tc.laneX, 0);
+        ctx.beginPath();
+        ctx.arc(toMx(p.x), toMy(tc.ds), 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // 플레이어 차량 화살표
+      const px = toMx(this.playerX);
+      const py = toMy(0);
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(px, py - 7);
+      ctx.lineTo(px + 4.5, py + 4);
+      ctx.lineTo(px - 4.5, py + 4);
+      ctx.closePath();
+      ctx.fill();
+    }
+
     _emitHud(steerDeg, throttle, brake) {
       if (typeof this.callbacks.onHudUpdate !== 'function') return;
-      const speedRatio =
-        (this.speed - this.cfg.MIN_SPEED) / (this.cfg.MAX_SPEED - this.cfg.MIN_SPEED);
+      const speedRatio = Math.max(0, Math.min(1, this.speed / this.cfg.MAX_SPEED));
 
       this.callbacks.onHudUpdate({
         score: Math.floor(this.score),
@@ -687,7 +1459,8 @@
         speedRatio,
         steerDeg,
         throttle,
-        brake
+        brake,
+        highwayNav: this._getHighwayNavInfo()
       });
     }
 
@@ -712,7 +1485,14 @@
       try {
         global.localStorage.setItem(this.cfg.STORAGE_BEST_KEY, String(score));
       } catch (err) {
-        // 스토리지 비활성 환경 무시
+        // 무시
+      }
+    }
+
+    dispose() {
+      global.removeEventListener('resize', this._onResize);
+      if (this.renderer) {
+        this.renderer.dispose();
       }
     }
   }

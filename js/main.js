@@ -17,6 +17,7 @@
 
       navIcon: document.getElementById('nav-icon'),
       navText: document.getElementById('nav-text'),
+      trafficSignalBox: document.getElementById('traffic-signal-box'),
       sigRed: document.getElementById('sig-red'),
       sigYellow: document.getElementById('sig-yellow'),
       sigLeft: document.getElementById('sig-left'),
@@ -122,6 +123,12 @@
       }
     }
 
+    function updateHighwayNavUi(highwayNav) {
+      if (!highwayNav) return;
+      dom.navIcon.textContent = highwayNav.icon;
+      dom.navText.textContent = highwayNav.text;
+    }
+
     function buildGameCallbacks() {
       return {
         onHudUpdate: (data) => {
@@ -139,6 +146,8 @@
 
           if (data.cityNav) {
             updateCityNavUi(data.cityNav);
+          } else if (data.highwayNav) {
+            updateHighwayNavUi(data.highwayNav);
           }
 
           sound.updateEngine(data.speedRatio, game && game.state === 'PLAYING');
@@ -151,9 +160,9 @@
           sound.playNearMiss();
           showToast(`아슬아슬 추월! +${bonus}`);
         },
-        onSafeStop: (bonus) => {
+        onSafeStop: (bonus, customMsg) => {
           sound.playSuccess();
-          showToast(`신호 정지선 정차 성공! +${bonus}`);
+          showToast(customMsg || `신호 정지선 정차 성공! +${bonus}`);
         },
         onMissionComplete: (turnLabel, bonus) => {
           sound.playSuccess();
@@ -198,7 +207,7 @@
         if (courseType === 'city') {
           game = new global.CityDrivingGame(dom.gameContainer, dom.minimapCanvas, callbacks);
         } else {
-          game = new global.DrivingGame(dom.gameContainer, callbacks);
+          game = new global.DrivingGame(dom.gameContainer, dom.minimapCanvas, callbacks);
         }
         activeCourse = courseType;
         return true;
@@ -449,8 +458,9 @@
       dom.hudBottom.classList.remove('hidden');
 
       const isCity = courseType === 'city';
-      dom.cityNavHud.classList.toggle('hidden', !isCity);
-      dom.minimapPanel.classList.toggle('hidden', !isCity);
+      dom.cityNavHud.classList.remove('hidden');
+      dom.trafficSignalBox.classList.toggle('hidden', !isCity);
+      dom.minimapPanel.classList.remove('hidden');
       dom.btnRecenter.classList.toggle('hidden', handMode !== 'one_hand');
 
       game.startNewRun();
