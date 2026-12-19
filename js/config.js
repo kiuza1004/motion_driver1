@@ -11,16 +11,18 @@
     LANE_CENTERS: [-7.8, -2.6, 2.6, 7.8],
     MAX_PLAYER_X: 9.4,
 
-    // 차량 주행 물리 (m/s 기준, 표시 시 km/h 변환 - 부드러운 가감속)
+    // 차량 주행 물리 (m/s 기준, 표시 시 km/h 변환 - 부드러운 가속 + 확실한 제동)
     MIN_SPEED: 8,
     CRUISE_SPEED: 24,
     MAX_SPEED: 58,
     ACCEL_RATE: 8.5,
-    BRAKE_RATE: 14.0,
+    BRAKE_RATE: 22.0,
     COAST_DECEL: 3.0,
     PEDAL_RAMP_UP: 1.5,
-    PEDAL_RAMP_DOWN: 2.4,
+    BRAKE_RAMP_UP: 4.0,
+    PEDAL_RAMP_DOWN: 2.6,
     ACCEL_SMOOTH_RATE: 3.6,
+    BRAKE_SMOOTH_RATE: 8.0,
     LATERAL_SPEED: 13.5,
     SPEED_TO_KMH: 3.6,
 
@@ -43,9 +45,10 @@
       ONE_HAND_MAX_OFFSET: 0.28,// 한손 모드 화면 중앙 기준 최대 좌우 이동 비율
       ONE_HAND_DEADZONE: 0.038, // 한손 모드 중앙 직진 데드존 비율
       EMA_ALPHA: 0.24,          // 조향 지수이동평균 평활화 계수 (0~1)
-      PEDAL_EMA_ALPHA: 0.14,    // 가속/브레이크 페달 부드러운 평활화 계수 (급발진·급정지 방지)
+      PEDAL_EMA_ALPHA: 0.14,    // 가속 페달 부드러운 평활화 계수 (급발진 방지)
+      BRAKE_EMA_ALPHA: 0.36,    // 브레이크 전용 빠른 반응 계수 (손 펼침 시 신속 제동)
       GRIP_FIST_RATIO: 1.38,    // 주먹 판정 임계 비율
-      GRIP_OPEN_RATIO: 1.62,    // 손바닥 펼침 판정 임계 비율
+      GRIP_OPEN_RATIO: 1.60,    // 손바닥 펼침 판정 임계 비율
       LOST_HAND_GRACE_MS: 450,  // 손 이탈 시 감속 전 유예 시간(ms)
       CAMERA_WIDTH: 320,
       CAMERA_HEIGHT: 240
@@ -63,16 +66,18 @@
       SIDEWALK_WIDTH: 6.0,      // 넓은 보행자 인도 폭 (m)
       CURB_HEIGHT: 0.22,        // 인도 경계석 높이 (m)
 
-      // 정밀 주행 차량 물리 (m/s, 1 m/s = 3.6 km/h - 급발진/급정지 없는 부드러운 세팅)
+      // 정밀 주행 차량 물리 (m/s, 1 m/s = 3.6 km/h - 부드러운 출발 + 빠른 제동)
       MAX_SPEED: 16.2,          // 약 58 km/h (도심 주행 속도)
       AUTO_CRUISE_SPEED: 9.8,   // 자동 서행 순항 속도 (약 35 km/h)
       REVERSE_MAX_SPEED: -3.6,  // 후진 최고 속도 (약 -13 km/h)
       ACCEL_RATE: 2.9,          // 부드러운 도심 가속도
-      BRAKE_RATE: 5.4,          // 부드러운 도심 제동력 (급정지 방지)
+      BRAKE_RATE: 9.8,          // 손 활짝 폄 시 신속·확실한 정차 제동력
       COAST_DRAG: 1.15,         // 페달 뗄 때 자연스러운 탄력 감속
-      PEDAL_RAMP_UP: 1.35,      // 페달 밟힘 점진 상승 속도
-      PEDAL_RAMP_DOWN: 2.4,     // 페달 해제 복귀 속도
-      ACCEL_SMOOTH_RATE: 3.2,   // 가속도 변화율(Jerk) 제한 필터 계수
+      PEDAL_RAMP_UP: 1.35,      // 가속 페달 점진 상승 속도
+      BRAKE_RAMP_UP: 4.2,       // 브레이크 페달 빠른 응답 속도
+      PEDAL_RAMP_DOWN: 2.6,     // 페달 해제 복귀 속도
+      ACCEL_SMOOTH_RATE: 3.2,   // 가속 시 Jerk 제한 필터 계수
+      BRAKE_SMOOTH_RATE: 8.0,   // 제동 시 신속 반응 필터 계수
       WHEELBASE: 2.8,           // 축거 (m)
       MAX_WHEEL_ANGLE_RAD: 0.64,// 최대 앞바퀴 조향각 (~36.7도, 90도 회전 최적화)
       STEER_RESPONSE_SPEED: 4.5,// 부드러운 앞바퀴 조향 추종 속도

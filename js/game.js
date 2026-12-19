@@ -435,26 +435,27 @@
         return;
       }
 
-      // 1. 부드러운 페달 램프 및 가속도 변화율(Jerk) 제한 물리 갱신
+      // 1. 비대칭 페달 램프 및 Jerk 제한 물리 갱신 (부드러운 가속 + 신속한 제동)
       const rawThrottle = Math.max(0, Math.min(1, input.throttle || 0));
       const rawBrake = Math.max(0, Math.min(1, input.brake || 0));
-      const rampUp = this.cfg.PEDAL_RAMP_UP || 1.5;
-      const rampDown = this.cfg.PEDAL_RAMP_DOWN || 2.4;
+      const accelRampUp = this.cfg.PEDAL_RAMP_UP || 1.5;
+      const brakeRampUp = this.cfg.BRAKE_RAMP_UP || 4.0;
+      const rampDown = this.cfg.PEDAL_RAMP_DOWN || 2.6;
 
-      const stepPedal = (cur, target) => {
-        const rate = target > cur ? rampUp : rampDown;
+      const stepPedal = (cur, target, upRate) => {
+        const rate = target > cur ? upRate : rampDown;
         const delta = target - cur;
         const maxStep = rate * clampedDt;
         if (Math.abs(delta) <= maxStep) return target;
         return cur + Math.sign(delta) * maxStep;
       };
 
-      this.smoothThrottle = stepPedal(this.smoothThrottle, rawBrake > 0.12 ? 0 : rawThrottle);
-      this.smoothBrake = stepPedal(this.smoothBrake, rawBrake);
+      this.smoothThrottle = stepPedal(this.smoothThrottle, rawBrake > 0.12 ? 0 : rawThrottle, accelRampUp);
+      this.smoothBrake = stepPedal(this.smoothBrake, rawBrake, brakeRampUp);
 
       let targetAccel = 0;
       if (this.smoothBrake > 0.05) {
-        const minEase = 0.4 + 0.6 * Math.min(1, Math.max(0, this.speed - this.cfg.MIN_SPEED) / 10);
+        const minEase = 0.6 + 0.4 * Math.min(1, Math.max(0, this.speed - this.cfg.MIN_SPEED) / 6);
         targetAccel = -this.cfg.BRAKE_RATE * this.smoothBrake * minEase;
       } else if (this.smoothThrottle > 0.05) {
         const topEase = Math.min(1, Math.max(0.15, (this.cfg.MAX_SPEED - this.speed) / 10));
@@ -465,7 +466,10 @@
         targetAccel = Math.min(this.cfg.COAST_DECEL * 0.65, (this.cfg.CRUISE_SPEED - this.speed) * 0.9);
       }
 
-      const jerkAlpha = Math.min(1, (this.cfg.ACCEL_SMOOTH_RATE || 3.6) * clampedDt);
+      const smoothRate = this.smoothBrake > 0.05
+        ? (this.cfg.BRAKE_SMOOTH_RATE || 8.0)
+        : (this.cfg.ACCEL_SMOOTH_RATE || 3.6);
+      const jerkAlpha = Math.min(1, smoothRate * clampedDt);
       this.currentAccel += (targetAccel - this.currentAccel) * jerkAlpha;
       this.speed += this.currentAccel * clampedDt;
       this.speed = Math.max(this.cfg.MIN_SPEED, Math.min(this.cfg.MAX_SPEED, this.speed));

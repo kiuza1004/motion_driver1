@@ -299,15 +299,16 @@
       const isOpen = hand.pose === 'OPEN';
       const isFist = hand.pose === 'FIST';
       const pedalAlpha = this.config.PEDAL_EMA_ALPHA || 0.14;
+      const brakeAlpha = this.config.BRAKE_EMA_ALPHA || 0.36;
 
-      // 손가락 쥐기/펼침 정도에 비례한 연속 목표 페달 값 계산 (급발진/급정지 완화)
+      // 손가락 쥐기/펼침 정도에 비례한 연속 목표 페달 값 계산 (손을 활짝 펴면 1.0 최대 제동)
       const fistStrength = Math.max(
         0,
         Math.min(1, (this.config.GRIP_FIST_RATIO - hand.openRatio) / 0.35 + 0.35)
       );
       const openStrength = Math.max(
         0,
-        Math.min(1, (hand.openRatio - this.config.GRIP_OPEN_RATIO) / 0.35 + 0.35)
+        Math.min(1, (hand.openRatio - this.config.GRIP_OPEN_RATIO) / 0.24 + 0.58)
       );
 
       let targetThrottle = 0;
@@ -316,7 +317,8 @@
       if (this.controlMode === 'motion_auto') {
         if (isOpen) {
           targetBrake = openStrength;
-          this.state.gestureText = '한손 부드러운 감속 · 정차 (손 펼침)';
+          this.state.gestureText =
+            openStrength > 0.9 ? '한손 풀 브레이크 · 정차' : '한손 감속 · 정차 (손 펼침)';
         } else {
           targetThrottle = 0.85;
           this.state.gestureText = '한손 자동 서행 (좌우 이동=조향)';
@@ -324,7 +326,8 @@
       } else {
         if (isOpen) {
           targetBrake = openStrength;
-          this.state.gestureText = '한손 부드러운 감속 · 정차 (손 펼침)';
+          this.state.gestureText =
+            openStrength > 0.9 ? '한손 풀 브레이크 · 정차' : '한손 감속 · 정차 (손 펼침)';
         } else if (isFist) {
           targetThrottle = fistStrength;
           this.state.gestureText = '한손 부드러운 가속 (주먹 쥐기)';
@@ -333,8 +336,9 @@
         }
       }
 
-      this.state.throttle += (targetThrottle - this.state.throttle) * pedalAlpha;
-      this.state.brake += (targetBrake - this.state.brake) * pedalAlpha;
+      const tAlpha = targetBrake > 0 ? Math.max(pedalAlpha, brakeAlpha) : pedalAlpha;
+      this.state.throttle += (targetThrottle - this.state.throttle) * tAlpha;
+      this.state.brake += (targetBrake - this.state.brake) * brakeAlpha;
       if (this.state.throttle < 0.01) this.state.throttle = 0;
       if (this.state.brake < 0.01) this.state.brake = 0;
     }
@@ -359,6 +363,7 @@
       // EMA 지수이동평균으로 떨림 제거
       const alpha = this.config.EMA_ALPHA;
       const pedalAlpha = this.config.PEDAL_EMA_ALPHA || 0.14;
+      const brakeAlpha = this.config.BRAKE_EMA_ALPHA || 0.36;
       this.state.steer = this.state.steer + (targetSteer - this.state.steer) * alpha;
       this.state.steerDeg = this.state.steerDeg + (targetSteerDeg - this.state.steerDeg) * alpha;
       this.state.lastValidTime = performance.now();
@@ -372,7 +377,7 @@
       );
       const openStrength = Math.max(
         0,
-        Math.min(1, (avgOpenRatio - this.config.GRIP_OPEN_RATIO) / 0.35 + 0.35)
+        Math.min(1, (avgOpenRatio - this.config.GRIP_OPEN_RATIO) / 0.24 + 0.58)
       );
 
       let targetThrottle = 0;
@@ -381,7 +386,8 @@
       if (this.controlMode === 'motion_auto') {
         if (bothOpen) {
           targetBrake = openStrength;
-          this.state.gestureText = '양손 부드러운 감속 · 정차 (양손 펼침)';
+          this.state.gestureText =
+            openStrength > 0.9 ? '양손 풀 브레이크 · 정차' : '양손 감속 · 정차 (양손 펼침)';
         } else {
           targetThrottle = 0.85;
           this.state.gestureText = '양손 자동 서행 주행 중';
@@ -389,7 +395,8 @@
       } else {
         if (bothOpen) {
           targetBrake = openStrength;
-          this.state.gestureText = '양손 부드러운 감속 · 정차 (양손 펼침)';
+          this.state.gestureText =
+            openStrength > 0.9 ? '양손 풀 브레이크 · 정차' : '양손 감속 · 정차 (양손 펼침)';
         } else if (anyFist) {
           targetThrottle = fistStrength;
           this.state.gestureText = '양손 부드러운 가속 (핸들 쥐기)';
@@ -398,8 +405,9 @@
         }
       }
 
-      this.state.throttle += (targetThrottle - this.state.throttle) * pedalAlpha;
-      this.state.brake += (targetBrake - this.state.brake) * pedalAlpha;
+      const tAlpha = targetBrake > 0 ? Math.max(pedalAlpha, brakeAlpha) : pedalAlpha;
+      this.state.throttle += (targetThrottle - this.state.throttle) * tAlpha;
+      this.state.brake += (targetBrake - this.state.brake) * brakeAlpha;
       if (this.state.throttle < 0.01) this.state.throttle = 0;
       if (this.state.brake < 0.01) this.state.brake = 0;
     }

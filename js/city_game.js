@@ -440,38 +440,143 @@
 
     _createPedestrian(baseX, baseZ, walkType) {
       const THREE = global.THREE;
-      const group = new THREE.Group();
+      const root = new THREE.Group();
+      const bodyPivot = new THREE.Group();
+      root.add(bodyPivot);
 
-      const shirtColors = [0x2563eb, 0xe11d48, 0xd97706, 0x059669, 0x7c3aed];
-      const shirtMat = new THREE.MeshLambertMaterial({
-        color: shirtColors[Math.floor(Math.random() * shirtColors.length)]
+      const jacketPalette = [0x1e3a8a, 0x9f1239, 0xb45309, 0x065f46, 0x334155, 0x4338ca, 0xd6d3d1];
+      const pantsPalette = [0x1e293b, 0x334155, 0x1d4ed8, 0x44403c, 0x0f172a];
+      const skinPalette = [0xf6d0b1, 0xf1c27d, 0xe8b896];
+      const hairPalette = [0x18181b, 0x292524, 0x451a03];
+
+      const jacketMat = new THREE.MeshStandardMaterial({
+        color: jacketPalette[Math.floor(Math.random() * jacketPalette.length)],
+        roughness: 0.82,
+        metalness: 0.05
       });
-      const skinMat = new THREE.MeshLambertMaterial({ color: 0xfed7aa });
-      const pantsMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+      const pantsMat = new THREE.MeshStandardMaterial({
+        color: pantsPalette[Math.floor(Math.random() * pantsPalette.length)],
+        roughness: 0.88,
+        metalness: 0.02
+      });
+      const skinMat = new THREE.MeshStandardMaterial({
+        color: skinPalette[Math.floor(Math.random() * skinPalette.length)],
+        roughness: 0.72,
+        metalness: 0.02
+      });
+      const hairMat = new THREE.MeshStandardMaterial({
+        color: hairPalette[Math.floor(Math.random() * hairPalette.length)],
+        roughness: 0.9,
+        metalness: 0.05
+      });
+      const shoeMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.75 });
+      const bagMat = new THREE.MeshStandardMaterial({ color: 0x3f3f46, roughness: 0.8 });
 
-      const legs = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.78, 0.28), pantsMat);
-      legs.position.y = 0.39;
-      group.add(legs);
+      // 1. 좌/우 다리 (고관절 피벗 기준 보행 스윙)
+      const createLeg = (sideX) => {
+        const hip = new THREE.Group();
+        hip.position.set(sideX, 0.84, 0);
 
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.65, 0.32), shirtMat);
-      torso.position.y = 1.1;
-      group.add(torso);
+        const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.072, 0.42, 8), pantsMat);
+        thigh.position.y = -0.21;
+        hip.add(thigh);
 
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), skinMat);
+        const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.054, 0.38, 8), pantsMat);
+        calf.position.y = -0.60;
+        hip.add(calf);
+
+        // 신발 (+Z 방향이 보행자 정면)
+        const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.085, 0.24), shoeMat);
+        shoe.position.set(0, -0.80, 0.045);
+        hip.add(shoe);
+
+        return hip;
+      };
+
+      const leftLeg = createLeg(-0.11);
+      const rightLeg = createLeg(0.11);
+      bodyPivot.add(leftLeg, rightLeg);
+
+      // 2. 골반 + 상체 재킷
+      const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.165, 0.14, 10), pantsMat);
+      pelvis.scale.set(1.15, 1, 0.75);
+      pelvis.position.y = 0.88;
+      bodyPivot.add(pelvis);
+
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.165, 0.50, 10), jacketMat);
+      torso.scale.set(1.12, 1, 0.68);
+      torso.position.y = 1.18;
+      bodyPivot.add(torso);
+
+      // 일부 보행자에 백팩 추가 (도심 일상감 강화)
+      if (Math.random() > 0.45) {
+        const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.36, 0.15), bagMat);
+        backpack.position.set(0, 1.19, -0.17);
+        bodyPivot.add(backpack);
+      }
+
+      // 3. 좌/우 팔 (어깨 피벗 기준 반대 위상 스윙)
+      const createArm = (sideX) => {
+        const shoulder = new THREE.Group();
+        shoulder.position.set(sideX, 1.38, 0);
+
+        const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.05, 0.28, 8), jacketMat);
+        upperArm.position.y = -0.14;
+        shoulder.add(upperArm);
+
+        const foreArm = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.04, 0.24, 8), jacketMat);
+        foreArm.position.y = -0.39;
+        shoulder.add(foreArm);
+
+        const hand = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 6), skinMat);
+        hand.position.y = -0.53;
+        shoulder.add(hand);
+
+        return shoulder;
+      };
+
+      const leftArm = createArm(-0.27);
+      const rightArm = createArm(0.27);
+      bodyPivot.add(leftArm, rightArm);
+
+      // 4. 목 + 구형 머리 + 헤어캡
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.064, 0.10, 8), skinMat);
+      neck.position.y = 1.47;
+      bodyPivot.add(neck);
+
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.135, 12, 10), skinMat);
+      head.scale.set(0.92, 1.06, 0.98);
       head.position.y = 1.62;
-      group.add(head);
+      bodyPivot.add(head);
 
-      group.position.set(baseX, 0.22, baseZ);
-      this.scene.add(group);
+      const hairCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.142, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62),
+        hairMat
+      );
+      hairCap.scale.set(0.94, 1.05, 1.0);
+      hairCap.position.set(0, 1.63, -0.015);
+      bodyPivot.add(hairCap);
+
+      // 키 다양성 (1.62m ~ 1.80m)
+      const heightScale = 0.94 + Math.random() * 0.12;
+      root.scale.setScalar(heightScale);
+      root.position.set(baseX, this.cfg.CURB_HEIGHT, baseZ);
+      this.scene.add(root);
 
       return {
-        mesh: group,
+        mesh: root,
+        bodyPivot,
+        leftLeg,
+        rightLeg,
+        leftArm,
+        rightArm,
         baseX,
         baseZ,
         walkType,
         progress: -1, // -1(한쪽 인도) ~ +1(반대쪽 인도)
         dir: 1,
-        speed: 0.22 + Math.random() * 0.08
+        walkCycle: Math.random() * Math.PI * 2,
+        speed: 0.16 + Math.random() * 0.06
       };
     }
 
@@ -920,25 +1025,26 @@
         return;
       }
 
-      // 1. 부드러운 페달 램프 + Jerk(가속도 변화율) 제한으로 급발진·급가속·급정지 차단
+      // 1. 비대칭 페달 램프 + Jerk 제한 (부드러운 출발/가속 유지 + 손 활짝 폄 시 빠른 정차)
       const rawThrottle = Math.max(0, Math.min(1, input.throttle || 0));
       const rawBrake = Math.max(0, Math.min(1, input.brake || 0));
       const rawReverse = input.reverse ? 1 : 0;
 
-      const rampUp = this.cfg.PEDAL_RAMP_UP || 1.35;
-      const rampDown = this.cfg.PEDAL_RAMP_DOWN || 2.4;
+      const accelRampUp = this.cfg.PEDAL_RAMP_UP || 1.35;
+      const brakeRampUp = this.cfg.BRAKE_RAMP_UP || 4.2;
+      const rampDown = this.cfg.PEDAL_RAMP_DOWN || 2.6;
 
-      const stepPedal = (cur, target) => {
-        const rate = target > cur ? rampUp : rampDown;
+      const stepPedal = (cur, target, upRate) => {
+        const rate = target > cur ? upRate : rampDown;
         const delta = target - cur;
         const maxStep = rate * clampedDt;
         if (Math.abs(delta) <= maxStep) return target;
         return cur + Math.sign(delta) * maxStep;
       };
 
-      this.smoothThrottle = stepPedal(this.smoothThrottle, rawBrake > 0.12 ? 0 : rawThrottle);
-      this.smoothBrake = stepPedal(this.smoothBrake, rawBrake);
-      this.smoothReverse = stepPedal(this.smoothReverse, rawBrake > 0.12 ? 0 : rawReverse);
+      this.smoothThrottle = stepPedal(this.smoothThrottle, rawBrake > 0.12 ? 0 : rawThrottle, accelRampUp);
+      this.smoothBrake = stepPedal(this.smoothBrake, rawBrake, brakeRampUp);
+      this.smoothReverse = stepPedal(this.smoothReverse, rawBrake > 0.12 ? 0 : rawReverse, accelRampUp);
 
       const isBraking = this.smoothBrake > 0.05;
       const isReversing = this.smoothReverse > 0.05;
@@ -946,9 +1052,9 @@
 
       let targetAccel = 0;
       if (isBraking) {
-        // 정차 직전(10 km/h 이하) 제동력을 부드럽게 풀어 급정지 충격 방지 (Soft-Stop)
+        // 최종 정차 직전(5 km/h 이하)만 부드럽게 풀어 빠르고 깔끔하게 정차
         const absSpd = Math.abs(this.speed);
-        const stopEase = 0.36 + 0.64 * Math.min(1, absSpd / 3.2);
+        const stopEase = 0.58 + 0.42 * Math.min(1, absSpd / 1.5);
         if (absSpd > 0.03) {
           targetAccel = -Math.sign(this.speed) * this.cfg.BRAKE_RATE * this.smoothBrake * stopEase;
         } else {
@@ -982,8 +1088,11 @@
         }
       }
 
-      // 가속도 자체를 부드럽게 보간해 급격한 차체 울컥거림(Jerk) 제거
-      const jerkAlpha = Math.min(1, (this.cfg.ACCEL_SMOOTH_RATE || 3.2) * clampedDt);
+      // 제동 시 더 빠른 응답 계수 적용, 가속 시 부드러운 Jerk 제한 유지
+      const smoothRate = isBraking
+        ? (this.cfg.BRAKE_SMOOTH_RATE || 8.0)
+        : (this.cfg.ACCEL_SMOOTH_RATE || 3.2);
+      const jerkAlpha = Math.min(1, smoothRate * clampedDt);
       this.currentAccel += (targetAccel - this.currentAccel) * jerkAlpha;
 
       const prevSpeed = this.speed;
@@ -1143,7 +1252,9 @@
 
     _stepPedestrian(ped, canWalk, span, dt) {
       const isInRoad = Math.abs(ped.progress) < 0.88;
-      if (canWalk || isInRoad) {
+      const isWalking = canWalk || isInRoad;
+
+      if (isWalking) {
         ped.progress += ped.dir * ped.speed * dt;
         if (ped.progress >= 1) {
           ped.progress = 1;
@@ -1152,13 +1263,40 @@
           ped.progress = -1;
           ped.dir = 1;
         }
+
+        // 자연스러운 좌/우 다리·팔 교차 보행 사이클
+        ped.walkCycle += dt * 7.4;
+        const stride = Math.sin(ped.walkCycle);
+        ped.leftLeg.rotation.x = stride * 0.52;
+        ped.rightLeg.rotation.x = -stride * 0.52;
+        ped.leftArm.rotation.x = -stride * 0.44;
+        ped.rightArm.rotation.x = stride * 0.44;
+        ped.bodyPivot.rotation.y = stride * 0.06;
+        ped.bodyPivot.position.y = Math.abs(Math.cos(ped.walkCycle)) * 0.04;
+      } else {
+        // 신호 대기 중 자연스러운 차렷 자세 복귀
+        const damp = Math.max(0, 1 - 8 * dt);
+        ped.leftLeg.rotation.x *= damp;
+        ped.rightLeg.rotation.x *= damp;
+        ped.leftArm.rotation.x *= damp;
+        ped.rightArm.rotation.x *= damp;
+        ped.bodyPivot.rotation.y *= damp;
+        ped.bodyPivot.position.y *= damp;
       }
 
-      const bob = (canWalk || isInRoad) ? Math.abs(Math.sin(this.simTime * 8 + ped.baseX)) * 0.1 : 0;
+      // 보행 방향 정면 회전 (+Z가 보행자 정면)
+      const facingYaw =
+        ped.walkType === 'EW_WALK'
+          ? (ped.dir > 0 ? Math.PI / 2 : -Math.PI / 2)
+          : (ped.dir > 0 ? 0 : Math.PI);
+      ped.mesh.rotation.y = facingYaw;
+
+      // 인도(0.22m)와 횡단보도 차도(0.02m) 높이 자연 전환
+      const groundY = Math.abs(ped.progress) >= 0.88 ? this.cfg.CURB_HEIGHT : 0.02;
       if (ped.walkType === 'EW_WALK') {
-        ped.mesh.position.set(ped.baseX + ped.progress * span, 0.05 + bob, ped.baseZ);
+        ped.mesh.position.set(ped.baseX + ped.progress * span, groundY, ped.baseZ);
       } else {
-        ped.mesh.position.set(ped.baseX, 0.05 + bob, ped.baseZ + ped.progress * span);
+        ped.mesh.position.set(ped.baseX, groundY, ped.baseZ + ped.progress * span);
       }
     }
 
