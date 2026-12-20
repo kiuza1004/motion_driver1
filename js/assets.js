@@ -58,8 +58,13 @@
 
       const gltfLoader = new THREE.GLTFLoader();
       const texLoader = new THREE.TextureLoader();
+      const isMobile = Boolean(global.GAME_CONFIG && global.GAME_CONFIG.IS_MOBILE);
 
-      const modelEntries = Object.entries(MODEL_SPECS);
+      // 모바일에서는 신호등 기둥(256개 배치 대상)을 경량 기둥으로 대체해 VRAM·로딩 대폭 절감
+      const modelEntries = Object.entries(MODEL_SPECS).filter(([key]) => {
+        if (isMobile && key === 'traffic_light') return false;
+        return true;
+      });
       const texEntries = Object.entries(TEXTURE_SPECS);
       const total = modelEntries.length + texEntries.length;
       let loaded = 0;
@@ -98,7 +103,7 @@
               tex.wrapS = THREE.RepeatWrapping;
               tex.wrapT = THREE.RepeatWrapping;
               tex.encoding = THREE.sRGBEncoding;
-              tex.anisotropy = 4;
+              tex.anisotropy = isMobile ? 1 : 4;
               this.textures[key] = tex;
               report();
               resolve();

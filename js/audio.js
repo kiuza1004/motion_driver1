@@ -55,10 +55,12 @@
 
     _initMp3Tracks() {
       if (typeof global.Audio !== 'function') return;
+      const isMobile = Boolean(global.GAME_CONFIG && global.GAME_CONFIG.IS_MOBILE);
       Object.entries(BGM_TRACK_PATHS).forEach(([key, url]) => {
         const audio = new global.Audio(url);
         audio.loop = true;
-        audio.preload = 'auto';
+        // 모바일에서는 재생 시점에만 스트리밍해 초기 대역폭/메모리 절감
+        audio.preload = isMobile ? 'none' : 'metadata';
         audio.volume = 0;
         audio.addEventListener('error', () => {
           this.trackFailed[key] = true;

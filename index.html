@@ -2,22 +2,22 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Motion Driver 1 (v1.6.0) - 모션캡쳐 3D 드라이브 게임</title>
-  <link rel="stylesheet" href="css/style.css?v=1.6.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Motion Driver 1 (v1.7.0) - 모션캡쳐 3D 드라이브 게임</title>
+  <link rel="stylesheet" href="css/style.css?v=1.7.0" />
 
   <!-- 하위 호환성과 안정성이 검증된 오픈소스 라이브러리 (비용 0원) -->
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js" crossorigin="anonymous" defer></script>
 
-  <script src="js/config.js?v=1.6.0" defer></script>
-  <script src="js/assets.js?v=1.6.0" defer></script>
-  <script src="js/audio.js?v=1.6.0" defer></script>
-  <script src="js/motion.js?v=1.6.0" defer></script>
-  <script src="js/game.js?v=1.6.0" defer></script>
-  <script src="js/city_game.js?v=1.6.0" defer></script>
-  <script src="js/main.js?v=1.6.0" defer></script>
+  <script src="js/config.js?v=1.7.0" defer></script>
+  <script src="js/assets.js?v=1.7.0" defer></script>
+  <script src="js/audio.js?v=1.7.0" defer></script>
+  <script src="js/motion.js?v=1.7.0" defer></script>
+  <script src="js/game.js?v=1.7.0" defer></script>
+  <script src="js/city_game.js?v=1.7.0" defer></script>
+  <script src="js/main.js?v=1.7.0" defer></script>
 </head>
 <body>
   <!-- 3D 게임 캔버스 컨테이너 -->
@@ -40,12 +40,14 @@
       <span class="hud-label">LIFE</span>
       <span id="hud-lives" class="hud-value hearts">♥♥♥</span>
     </div>
-    <div class="hud-card">
+    <div class="hud-card hud-card-best">
       <span class="hud-label">BEST</span>
       <span id="hud-best" class="hud-value">0</span>
     </div>
     <div class="hud-actions">
-      <span id="hud-version-tag" class="hud-version-tag">v1.6.0</span>
+      <span id="hud-version-tag" class="hud-version-tag">v1.7.0</span>
+      <button id="btn-toggle-map" class="icon-btn" title="미니맵 보이기/숨기기">🗺️</button>
+      <button id="btn-toggle-cam" class="icon-btn hidden" title="카메라 창 보이기/숨기기">📷</button>
       <button id="btn-bgm" class="icon-btn" title="배경음악 켜기/끄기">🎵</button>
       <button id="btn-mute" class="icon-btn" title="전체 사운드 켜기/끄기">🔊</button>
       <button id="btn-pause" class="icon-btn" title="일시정지">⏸</button>
@@ -110,16 +112,35 @@
     <div id="gesture-label" class="gesture-label">양손을 화면에 보여주세요</div>
   </aside>
 
+  <!-- 모바일 전용 터치 / 자이로 조작 컨트롤 오버레이 -->
+  <div id="touch-controls" class="touch-controls hidden">
+    <div id="touch-steer-pad" class="touch-pad-left">
+      <button id="tbtn-left" class="touch-btn steer-btn" type="button" aria-label="좌회전">◀</button>
+      <button id="tbtn-right" class="touch-btn steer-btn" type="button" aria-label="우회전">▶</button>
+    </div>
+    <div id="touch-pedal-pad" class="touch-pad-right">
+      <div class="touch-sub-row">
+        <button id="tbtn-gyro-center" class="touch-btn mini-touch-btn hidden" type="button">🎯 중앙</button>
+        <button id="tbtn-rev" class="touch-btn mini-touch-btn" type="button">R 후진</button>
+      </div>
+      <div class="touch-main-row">
+        <button id="tbtn-brake" class="touch-btn pedal-btn brk-btn" type="button">BRK</button>
+        <button id="tbtn-gas" class="touch-btn pedal-btn gas-btn" type="button">GAS</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 시작 / 설정 오버레이 -->
   <div id="start-overlay" class="overlay">
     <div class="modal-card">
       <div class="modal-top-badges">
-        <div class="badge">MOTION CAPTURE 3D RACING</div>
-        <div id="start-version-badge" class="version-pill">v1.6.0</div>
+        <div class="badge">MOTION CAPTURE 3D</div>
+        <div id="start-version-badge" class="version-pill">v1.7.0</div>
+        <div id="mobile-mode-badge" class="mobile-pill hidden">📱 모바일 경량</div>
       </div>
       <h1>MOTION DRIVER 1</h1>
-      <div id="start-build-meta" class="build-meta">v1.6.0 · MP3 BGM · 4.8km 곡선고속도로 · 8×8 도심</div>
-      <p class="subtitle">웹캠 양손/한손 모션캡쳐로 가상의 핸들을 돌려 도심 사거리와 4.8km 곡선 고속도로를 주행하세요.</p>
+      <div id="start-build-meta" class="build-meta">v1.7.0 · 모바일 경량 최적화 · 터치/자이로 · MP3 BGM</div>
+      <p class="subtitle">도심 8×8 사거리와 4.8km 곡선 고속도로를 모션캡쳐·터치·자이로로 주행하세요.</p>
 
       <div class="settings-grid">
         <div class="setting-group">
@@ -132,8 +153,10 @@
         <div class="setting-group">
           <label for="select-hand-mode">운전 모드</label>
           <select id="select-hand-mode">
-            <option value="two_hand" selected>양손 운전 모드 (양손 가상 핸들 기울기)</option>
-            <option value="one_hand">한손 운전 모드 (한 손 좌/우 이동 조향)</option>
+            <option value="two_hand" selected>양손 모션 운전 (웹캠 가상 핸들)</option>
+            <option value="one_hand">한손 모션 운전 (웹캠 한 손 조향)</option>
+            <option value="touch">터치 패드 운전 (모바일 권장)</option>
+            <option value="gyro">자이로 기울기 운전 (스마트폰 기울여 조향)</option>
             <option value="keyboard">키보드 모드 (WASD / 방향키 / R=후진)</option>
           </select>
         </div>
@@ -150,12 +173,15 @@
         </div>
       </div>
 
-      <div id="guide-box" class="guide-box">
-        <div id="guide-steer"><strong>양손 조향:</strong> 양손으로 가상 핸들을 잡듯 좌우로 기울이기</div>
-        <div id="guide-pedal"><strong>가속/정차:</strong> 주먹 쥐기(출발·가속) · 양손 펴기(브레이크·0km/h 완전 정차)</div>
-        <div><strong>사거리 규칙:</strong> 적색 신호 시 정지선 앞 정차 후 녹색 신호에 좌/우회전</div>
-        <div><strong>비상/후진:</strong> 주행 중 방향키(←/→/↑/↓) 및 <code>R</code> 키(후진) 즉시 사용 가능</div>
-      </div>
+      <details id="guide-details" class="guide-details" open>
+        <summary>조작 방법 보기</summary>
+        <div id="guide-box" class="guide-box">
+          <div id="guide-steer"><strong>양손 조향:</strong> 양손으로 가상 핸들을 잡듯 좌우로 기울이기</div>
+          <div id="guide-pedal"><strong>가속/정차:</strong> 주먹 쥐기(출발·가속) · 양손 펴기(브레이크·0km/h 완전 정차)</div>
+          <div><strong>사거리 규칙:</strong> 적색 신호 시 정지선 앞 정차 후 녹색/⬅ 신호에 좌·우회전</div>
+          <div><strong>비상/후진:</strong> 주행 중 방향키(←/→/↑/↓) 및 <code>R</code> 키(후진) 즉시 사용 가능</div>
+        </div>
+      </details>
 
       <div id="asset-loading-box" class="asset-loading-box">
         <div class="asset-loading-header">

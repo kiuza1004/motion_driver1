@@ -1,12 +1,17 @@
 (function (global) {
   'use strict';
 
+  const isMobileDevice =
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') ||
+    (global.matchMedia && global.matchMedia('(pointer: coarse)').matches && global.innerWidth <= 960);
+
   /**
    * 게임 물리, 모션캡쳐 보정, 도로 규격 상수 모음
    */
   const GAME_CONFIG = {
-    APP_VERSION: 'v1.6.0',
-    BUILD_LABEL: 'MP3 BGM · 4.8km 곡선고속도로 · 8×8 도심',
+    APP_VERSION: 'v1.7.0',
+    BUILD_LABEL: '모바일 경량 최적화 · 터치/자이로 · MP3 BGM',
+    IS_MOBILE: Boolean(isMobileDevice),
 
     // 고속도로 규격 및 물리 (4.8km 장거리 곡선·쉼터·휴게소 코스)
     ROAD_WIDTH: 22,
@@ -54,8 +59,9 @@
       GRIP_FIST_RATIO: 1.38,    // 주먹 판정 임계 비율
       GRIP_OPEN_RATIO: 1.60,    // 손바닥 펼침 판정 임계 비율
       LOST_HAND_GRACE_MS: 450,  // 손 이탈 시 감속 전 유예 시간(ms)
-      CAMERA_WIDTH: 320,
-      CAMERA_HEIGHT: 240
+      CAMERA_WIDTH: isMobileDevice ? 240 : 320,
+      CAMERA_HEIGHT: isMobileDevice ? 180 : 240,
+      INFERENCE_INTERVAL_MS: isMobileDevice ? 75 : 40
     },
 
     STORAGE_BEST_KEY: 'motion_driver1_best_score',

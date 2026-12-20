@@ -91,6 +91,7 @@
       this.scene = null;
       this.camera = null;
       this.renderer = null;
+      this.isMobile = Boolean(global.GAME_CONFIG && global.GAME_CONFIG.IS_MOBILE);
 
       this.playerCar = null;
       this.brakeLightMat = null;
@@ -160,17 +161,22 @@
 
       this.scene = new THREE.Scene();
       this.scene.background = new THREE.Color(0x60a5fa);
-      this.scene.fog = new THREE.Fog(0x93c5fd, 120, 275);
+      this.scene.fog = this.isMobile
+        ? new THREE.Fog(0x93c5fd, 85, 195)
+        : new THREE.Fog(0x93c5fd, 120, 275);
 
       const width = this.container.clientWidth || global.innerWidth;
       const height = this.container.clientHeight || global.innerHeight;
-      this.camera = new THREE.PerspectiveCamera(64, width / height, 0.1, 320);
+      this.camera = new THREE.PerspectiveCamera(64, width / height, 0.1, this.isMobile ? 215 : 320);
       this.camera.position.set(2.6, 4.6, 9.2);
       this.camera.lookAt(2.6, 1.4, -22);
 
-      this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      this.renderer = new THREE.WebGLRenderer({
+        antialias: !this.isMobile,
+        powerPreference: 'high-performance'
+      });
       this.renderer.setSize(width, height);
-      this.renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 2));
+      this.renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, this.isMobile ? 1.15 : 2));
       this.renderer.outputEncoding = THREE.sRGBEncoding;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 1.1;
@@ -970,13 +976,14 @@
       }
 
       // 2. 도로변 가로등·가로수 배치 (터널/대교/쉼터 구역 자동 회피)
-      const propSpacing = 20;
+      const propSpacing = this.isMobile ? 26 : 20;
+      const maxPropDist = this.isMobile ? 185 : 255;
       const basePropS = Math.floor(this.playerS / propSpacing) * propSpacing;
       for (let i = 0; i < this.sceneryPool.length; i += 1) {
         const item = this.sceneryPool[i];
         const worldS = basePropS + item.slot * propSpacing;
         const ds = worldS - this.playerS;
-        if (ds < -20 || ds > 255) {
+        if (ds < -20 || ds > maxPropDist) {
           item.mesh.visible = false;
           continue;
         }
@@ -1005,13 +1012,14 @@
 
       // 3. 코스 고정 시설물 (표지판, 졸음쉼터, 휴게소, 터널 아치, 대교 주탑)
       const curModS = wrapS(this.playerS);
+      const mobileMaxFeat = this.isMobile ? 195 : 275;
       for (let i = 0; i < this.courseFeatures.length; i += 1) {
         const feat = this.courseFeatures[i];
         let ds = feat.s - curModS;
         if (ds < -COURSE_LEN / 2) ds += COURSE_LEN;
         if (ds > COURSE_LEN / 2) ds -= COURSE_LEN;
 
-        if (ds < -22 || ds > feat.maxVisibleAhead) {
+        if (ds < -22 || ds > Math.min(feat.maxVisibleAhead, mobileMaxFeat)) {
           feat.mesh.visible = false;
           continue;
         }

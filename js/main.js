@@ -30,7 +30,9 @@
       hudBest: document.getElementById('hud-best'),
       hudVersionTag: document.getElementById('hud-version-tag'),
       startVersionBadge: document.getElementById('start-version-badge'),
+      mobileModeBadge: document.getElementById('mobile-mode-badge'),
       startBuildMeta: document.getElementById('start-build-meta'),
+      guideDetails: document.getElementById('guide-details'),
       hudSpeed: document.getElementById('hud-speed'),
       indGas: document.getElementById('ind-gas'),
       indBrake: document.getElementById('ind-brake'),
@@ -60,6 +62,8 @@
       sensitivityValue: document.getElementById('sensitivity-value'),
 
       btnStart: document.getElementById('btn-start'),
+      btnToggleMap: document.getElementById('btn-toggle-map'),
+      btnToggleCam: document.getElementById('btn-toggle-cam'),
       btnBgm: document.getElementById('btn-bgm'),
       btnMute: document.getElementById('btn-mute'),
       btnRecenter: document.getElementById('btn-recenter'),
@@ -69,22 +73,41 @@
       btnRestart: document.getElementById('btn-restart'),
       btnMenu: document.getElementById('btn-menu'),
 
+      touchControls: document.getElementById('touch-controls'),
+      touchSteerPad: document.getElementById('touch-steer-pad'),
+      tbtnLeft: document.getElementById('tbtn-left'),
+      tbtnRight: document.getElementById('tbtn-right'),
+      tbtnGas: document.getElementById('tbtn-gas'),
+      tbtnBrake: document.getElementById('tbtn-brake'),
+      tbtnRev: document.getElementById('tbtn-rev'),
+      tbtnGyroCenter: document.getElementById('tbtn-gyro-center'),
+
       finalScore: document.getElementById('final-score'),
       finalDistance: document.getElementById('final-distance'),
       finalBest: document.getElementById('final-best')
     };
 
+    const isMobile = Boolean(global.GAME_CONFIG.IS_MOBILE);
     const sound = new global.SoundManager();
     let toastTimer = null;
     let activeCourse = null;
     let game = null;
+    let mapVisible = true;
+    let camVisible = true;
 
-    // 버전 표시 동기화 (최신 배포 확인용)
-    const appVer = global.GAME_CONFIG.APP_VERSION || 'v1.6.0';
+    // 버전 표시 및 모바일 기본 세팅 동기화
+    const appVer = global.GAME_CONFIG.APP_VERSION || 'v1.7.0';
     const buildLabel = global.GAME_CONFIG.BUILD_LABEL || '';
     if (dom.hudVersionTag) dom.hudVersionTag.textContent = appVer;
     if (dom.startVersionBadge) dom.startVersionBadge.textContent = appVer;
     if (dom.startBuildMeta) dom.startBuildMeta.textContent = `${appVer} · ${buildLabel}`;
+
+    if (isMobile) {
+      if (dom.mobileModeBadge) dom.mobileModeBadge.classList.remove('hidden');
+      if (dom.guideDetails) dom.guideDetails.open = false;
+      // 모바일에서는 거치대 없이 바로 쾌적하게 즐길 수 있도록 터치 모드를 기본값으로 선택
+      dom.handModeSelect.value = 'touch';
+    }
 
     // 시작 화면 첫 상호작용 시 메뉴 BGM 자동 시작 (브라우저 자동재생 정책 대응)
     const unlockMenuBgm = () => {
@@ -275,7 +298,7 @@
       }
     });
 
-    // 키보드 상태 관리 (키보드 모드 및 비상 수동/후진 조작)
+    // 키보드 및 모바일 터치/자이로 상태 관리
     const keys = {
       left: false,
       right: false,
@@ -283,7 +306,118 @@
       down: false,
       reverse: false
     };
+    const touchState = {
+      left: false,
+      right: false,
+      gas: false,
+      brake: false,
+      reverse: false
+    };
+    const gyroState = {
+      active: false,
+      anchorDeg: null,
+      rawDeg: 0,
+      steer: 0,
+      steerDeg: 0
+    };
     let keyboardSteer = 0;
+
+    function bindHoldButton(el, stateKey) {
+      if (!el) return;
+      const setPressed = (val) => {
+        touchState[stateKey] = val;
+        el.classList.toggle('pressed', val);
+      };
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        if (el.setPointerCapture) {
+          try { el.setPointerCapture(e.pointerId); } catch (err) { /* 무시 */ }
+        }
+        setPressed(true);
+      });
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((evt) => {
+        el.addEventListener(evt, (e) => {
+          e.preventDefault();
+          setPressed(false);
+        });
+      });
+      el.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
+
+    bindHoldButton(dom.tbtnLeft, 'left');
+    bindHoldButton(dom.tbtnRight, 'right');
+    bindHoldButton(dom.tbtnGas, 'gas');
+    bindHoldButton(dom.tbtnBrake, 'brake');
+    bindHoldButton(dom.tbtnRev, 'reverse');
+
+    function handleDeviceOrientation(e) {
+      if (!gyroState.active) return;
+      const angle = (global.screen && global.screen.orientation && typeof global.screen.orientation.angle === 'number')
+        ? global.screen.orientation.angle
+        : (typeof global.orientation === 'number' ? global.orientation : 0);
+
+      let tilt = 0;
+      if (angle === 90) {
+        tilt = typeof e.beta === 'number' ? e.beta : 0;
+      } else if (angle === -90 || angle === 270) {
+        tilt = typeof e.beta === 'number' ? -e.beta : 0;
+      } else {
+        tilt = typeof e.gamma === 'number' ? e.gamma : 0;
+      }
+
+      gyroState.rawDeg = tilt;
+      if (gyroState.anchorDeg === null) {
+        gyroState.anchorDeg = tilt;
+      }
+
+      const relDeg = tilt - gyroState.anchorDeg;
+      const deadzone = 3.5;
+      let eff = 0;
+      if (Math.abs(relDeg) > deadzone) {
+        eff = relDeg - Math.sign(relDeg) * deadzone;
+      }
+      const sens = Number(dom.sensitivityRange.value) || 1.0;
+      const maxTilt = 30 / sens;
+      const targetSteer = Math.max(-1, Math.min(1, eff / maxTilt));
+
+      gyroState.steer += (targetSteer - gyroState.steer) * 0.24;
+      gyroState.steerDeg = gyroState.steer * 75;
+    }
+
+    async function enableGyroControl() {
+      if (typeof global.DeviceOrientationEvent === 'undefined') {
+        throw new Error('이 기기에서는 자이로(기울기) 센서를 지원하지 않습니다. 터치 운전 모드를 선택해 주세요.');
+      }
+      if (typeof global.DeviceOrientationEvent.requestPermission === 'function') {
+        const res = await global.DeviceOrientationEvent.requestPermission();
+        if (res !== 'granted') {
+          throw new Error('모션·기울기 센서 권한이 거부되었습니다. 설정에서 허용하거나 터치 운전 모드를 사용해 주세요.');
+        }
+      }
+      gyroState.anchorDeg = null;
+      gyroState.steer = 0;
+      gyroState.steerDeg = 0;
+      if (!gyroState.active) {
+        gyroState.active = true;
+        global.addEventListener('deviceorientation', handleDeviceOrientation);
+      }
+    }
+
+    function disableGyroControl() {
+      if (gyroState.active) {
+        gyroState.active = false;
+        global.removeEventListener('deviceorientation', handleDeviceOrientation);
+      }
+      gyroState.steer = 0;
+      gyroState.steerDeg = 0;
+    }
+
+    if (dom.tbtnGyroCenter) {
+      dom.tbtnGyroCenter.addEventListener('click', () => {
+        gyroState.anchorDeg = gyroState.rawDeg;
+        showToast('자이로 수평 기준점을 현재 각도로 맞췄습니다');
+      });
+    }
 
     global.addEventListener('keydown', (e) => {
       if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
@@ -318,8 +452,8 @@
 
     function syncHandModeUi() {
       const handMode = dom.handModeSelect.value;
-      const isKeyboard = handMode === 'keyboard';
-      dom.accelModeGroup.classList.toggle('hidden', isKeyboard);
+      const isMotion = handMode === 'two_hand' || handMode === 'one_hand';
+      dom.accelModeGroup.classList.toggle('hidden', !isMotion);
 
       if (handMode === 'one_hand') {
         dom.guideSteer.innerHTML = '<strong>한손 조향:</strong> 한 손을 들었을 때의 위치가 자동 0° 기준! 좌/우 이동 또는 손목 기울기로 조향 (<code>C</code>로 재보정)';
@@ -327,6 +461,12 @@
       } else if (handMode === 'two_hand') {
         dom.guideSteer.innerHTML = '<strong>양손 조향:</strong> 양손으로 가상 핸들을 잡듯 좌우로 기울이기';
         dom.guidePedal.innerHTML = '<strong>가속/정차:</strong> 주먹 쥐기(출발·가속) · 양손 펴기(브레이크·0km/h 완전 정차)';
+      } else if (handMode === 'touch') {
+        dom.guideSteer.innerHTML = '<strong>터치 조향:</strong> 화면 좌측 ◀ / ▶ 버튼으로 부드럽게 좌·우회전';
+        dom.guidePedal.innerHTML = '<strong>터치 페달:</strong> 화면 우측 GAS(가속) · BRK(정차) · R(후진) 멀티터치 조작';
+      } else if (handMode === 'gyro') {
+        dom.guideSteer.innerHTML = '<strong>자이로 조향:</strong> 스마트폰을 핸들처럼 좌/우로 기울여 조향 (🎯 중앙으로 수평 재설정)';
+        dom.guidePedal.innerHTML = '<strong>터치 페달:</strong> 화면 우측 GAS(가속) · BRK(정차) · R(후진) 버튼 사용';
       } else {
         dom.guideSteer.innerHTML = '<strong>키보드 조향:</strong> A/D 또는 ←/→ 방향키로 좌우 조향';
         dom.guidePedal.innerHTML = '<strong>가속/정차:</strong> W/↑(가속) · S/↓(브레이크·0km/h 정차) · R(후진)';
@@ -341,13 +481,37 @@
       const accelMode = dom.accelModeSelect.value;
       const kbActive = keys.left || keys.right || keys.up || keys.down || keys.reverse;
 
-      const targetKbSteer = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+      const leftHeld = keys.left || (handMode === 'touch' && touchState.left);
+      const rightHeld = keys.right || (handMode === 'touch' && touchState.right);
+      const targetSteer = (rightHeld ? 1 : 0) - (leftHeld ? 1 : 0);
       const steerRate = 5.5 * dt;
-      if (targetKbSteer !== 0) {
-        keyboardSteer += (targetKbSteer - keyboardSteer) * Math.min(1, steerRate * 1.4);
+      if (targetSteer !== 0) {
+        keyboardSteer += (targetSteer - keyboardSteer) * Math.min(1, steerRate * 1.4);
       } else {
         keyboardSteer *= Math.max(0, 1 - steerRate * 1.8);
         if (Math.abs(keyboardSteer) < 0.01) keyboardSteer = 0;
+      }
+
+      if (handMode === 'touch') {
+        return {
+          steer: keyboardSteer,
+          steerDeg: keyboardSteer * 75,
+          throttle: (keys.up || touchState.gas) ? 1 : 0,
+          brake: (keys.down || touchState.brake) ? 1 : 0,
+          reverse: keys.reverse || touchState.reverse,
+          autoAccel: false
+        };
+      }
+
+      if (handMode === 'gyro') {
+        return {
+          steer: kbActive ? keyboardSteer : gyroState.steer,
+          steerDeg: kbActive ? keyboardSteer * 75 : gyroState.steerDeg,
+          throttle: (keys.up || touchState.gas) ? 1 : 0,
+          brake: (keys.down || touchState.brake) ? 1 : 0,
+          reverse: keys.reverse || touchState.reverse,
+          autoAccel: false
+        };
       }
 
       if (handMode === 'keyboard' || kbActive) {
@@ -377,6 +541,18 @@
       const val = Number(dom.sensitivityRange.value);
       dom.sensitivityValue.textContent = `${val.toFixed(1)}x`;
       motion.setSensitivity(val);
+    });
+
+    dom.btnToggleMap.addEventListener('click', () => {
+      mapVisible = !mapVisible;
+      dom.minimapPanel.classList.toggle('hidden', !mapVisible);
+      dom.btnToggleMap.classList.toggle('off', !mapVisible);
+    });
+
+    dom.btnToggleCam.addEventListener('click', () => {
+      camVisible = !camVisible;
+      dom.webcamPanel.classList.toggle('hidden', !camVisible);
+      dom.btnToggleCam.classList.toggle('off', !camVisible);
     });
 
     dom.btnBgm.addEventListener('click', () => {
@@ -414,6 +590,8 @@
 
     function returnToMenu() {
       motion.stop();
+      disableGyroControl();
+      Object.keys(touchState).forEach((k) => { touchState[k] = false; });
       if (game) game.returnToMenu();
       sound.updateEngine(0, false);
       sound.startBgm('menu');
@@ -421,6 +599,8 @@
       dom.hudTop.classList.add('hidden');
       dom.hudBottom.classList.add('hidden');
       dom.webcamPanel.classList.add('hidden');
+      dom.touchControls.classList.add('hidden');
+      dom.btnToggleCam.classList.add('hidden');
       dom.btnRecenter.classList.add('hidden');
       dom.cityNavHud.classList.add('hidden');
       dom.minimapPanel.classList.add('hidden');
@@ -451,16 +631,22 @@
 
       const handMode = dom.handModeSelect.value;
       const accelMode = dom.accelModeSelect.value;
+      const isMotion = handMode === 'two_hand' || handMode === 'one_hand';
       motion.setHandMode(handMode);
       motion.setControlMode(accelMode);
       motion.setSensitivity(Number(dom.sensitivityRange.value));
 
-      if (handMode !== 'keyboard') {
+      disableGyroControl();
+
+      if (isMotion) {
         dom.btnStart.disabled = true;
         dom.btnStart.textContent = '웹캠 준비 중...';
         try {
           await motion.start();
+          camVisible = true;
           dom.webcamPanel.classList.remove('hidden');
+          dom.btnToggleCam.classList.remove('hidden');
+          dom.btnToggleCam.classList.remove('off');
         } catch (err) {
           showCameraError(err.message);
           dom.btnStart.disabled = false;
@@ -472,7 +658,22 @@
       } else {
         motion.stop();
         dom.webcamPanel.classList.add('hidden');
+        dom.btnToggleCam.classList.add('hidden');
       }
+
+      if (handMode === 'gyro') {
+        try {
+          await enableGyroControl();
+        } catch (err) {
+          showCameraError(err.message);
+          return;
+        }
+      }
+
+      const showTouchPad = handMode === 'touch' || handMode === 'gyro';
+      dom.touchControls.classList.toggle('hidden', !showTouchPad);
+      dom.touchSteerPad.classList.toggle('hidden', handMode !== 'touch');
+      dom.tbtnGyroCenter.classList.toggle('hidden', handMode !== 'gyro');
 
       dom.startOverlay.classList.add('hidden');
       dom.gameoverOverlay.classList.add('hidden');
@@ -483,7 +684,7 @@
       const isCity = courseType === 'city';
       dom.cityNavHud.classList.remove('hidden');
       dom.trafficSignalBox.classList.toggle('hidden', !isCity);
-      dom.minimapPanel.classList.remove('hidden');
+      dom.minimapPanel.classList.toggle('hidden', !mapVisible);
       dom.btnRecenter.classList.toggle('hidden', handMode !== 'one_hand');
 
       game.startNewRun();

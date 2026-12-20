@@ -197,8 +197,8 @@
     async _tick(timestamp) {
       if (!this.isRunning) return;
 
-      // 비전 추론은 최대 ~25fps로 제한하여 60fps 게임 루프 성능 보장
-      const minIntervalMs = 40;
+      // 비전 추론 주기 제한 (데스크톱 ~25fps, 모바일 ~13fps로 발열/CPU 부하 대폭 감소)
+      const minIntervalMs = this.config.INFERENCE_INTERVAL_MS || 40;
       if (
         !this.isProcessingFrame &&
         this.video.readyState >= 2 &&
