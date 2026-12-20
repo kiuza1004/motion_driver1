@@ -9,8 +9,8 @@
    * 게임 물리, 모션캡쳐 보정, 도로 규격 상수 모음
    */
   const GAME_CONFIG = {
-    APP_VERSION: 'v1.7.0',
-    BUILD_LABEL: '모바일 경량 최적화 · 터치/자이로 · MP3 BGM',
+    APP_VERSION: 'v1.8.0',
+    BUILD_LABEL: '전체 안정화 · 모바일 UI·3D 최적화 · 터치/자이로',
     IS_MOBILE: Boolean(isMobileDevice),
 
     // 고속도로 규격 및 물리 (4.8km 장거리 곡선·쉼터·휴게소 코스)

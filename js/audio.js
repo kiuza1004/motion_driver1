@@ -200,6 +200,11 @@
       this._syncGains();
     }
 
+    resumeBgm(fallbackTrackKey) {
+      const targetKey = this.activeTrackKey || fallbackTrackKey || 'city';
+      this.startBgm(targetKey);
+    }
+
     _ensureFadeLoop() {
       if (this.fadeTimerId !== null) return;
       this.fadeTimerId = setInterval(() => this._stepFade(), 40);

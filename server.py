@@ -11,6 +11,16 @@ import webbrowser
 DEFAULT_PORT = 8080
 
 
+class GameHTTPRequestHandler(SimpleHTTPRequestHandler):
+    extensions_map = {
+        **SimpleHTTPRequestHandler.extensions_map,
+        ".js": "application/javascript; charset=utf-8",
+        ".css": "text/css; charset=utf-8",
+        ".glb": "model/gltf-binary",
+        ".mp3": "audio/mpeg",
+    }
+
+
 def find_available_port(start_port: int) -> int:
     for port in range(start_port, start_port + 20):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -22,7 +32,7 @@ def find_available_port(start_port: int) -> int:
 def main() -> None:
     root_dir = Path(__file__).resolve().parent
     port = find_available_port(DEFAULT_PORT)
-    handler = partial(SimpleHTTPRequestHandler, directory=str(root_dir))
+    handler = partial(GameHTTPRequestHandler, directory=str(root_dir))
 
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     url = f"http://localhost:{port}"

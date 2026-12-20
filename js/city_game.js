@@ -169,6 +169,15 @@
       this.shared.lampLeftOffMat = new THREE.MeshBasicMaterial({
         map: this._createLeftArrowTexture(false)
       });
+
+      // 256개 신호등이 공유할 지오메트리/재질 (생성 비용 및 메모리 99% 절감)
+      this.shared.tlPoleMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+      this.shared.tlHousingMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
+      this.shared.tlPoleGeo = new THREE.CylinderGeometry(0.14, 0.18, 5.8, 8);
+      this.shared.tlArmGeo = new THREE.BoxGeometry(8.2, 0.22, 0.22);
+      this.shared.tlHousingGeo = new THREE.BoxGeometry(4.2, 1.12, 0.48);
+      this.shared.tlLampGeo = new THREE.CircleGeometry(0.35, 16);
+      this.sidewalkMatCache = {};
     }
 
     _createLeftArrowTexture(isOn) {
@@ -403,41 +412,37 @@
       const group = new THREE.Group();
       const assets = global.AssetManager;
 
-      const poleMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
-      const housingMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
-
       const customPost = !this.isMobile && assets ? assets.cloneModel('traffic_light') : null;
       if (customPost) {
         group.add(customPost);
       } else {
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 5.8, 8), poleMat);
+        const pole = new THREE.Mesh(this.shared.tlPoleGeo, this.shared.tlPoleMat);
         pole.position.y = 2.9;
         group.add(pole);
       }
 
       // 한국형 4구 신호등 헤드 ([적] [황] [⬅ 좌회전] [녹 직진])
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.22, 0.22), poleMat);
+      const arm = new THREE.Mesh(this.shared.tlArmGeo, this.shared.tlPoleMat);
       arm.position.set(-4.0, 5.85, 0);
       group.add(arm);
 
-      const housing = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.12, 0.48), housingMat);
+      const housing = new THREE.Mesh(this.shared.tlHousingGeo, this.shared.tlHousingMat);
       housing.position.set(-5.7, 5.85, 0);
       group.add(housing);
 
-      const lampGeo = new THREE.CircleGeometry(0.35, 16);
-      const redLamp = new THREE.Mesh(lampGeo, this.shared.lampOffMat);
+      const redLamp = new THREE.Mesh(this.shared.tlLampGeo, this.shared.lampOffMat);
       redLamp.position.set(-7.14, 5.85, 0.26);
       group.add(redLamp);
 
-      const yellowLamp = new THREE.Mesh(lampGeo, this.shared.lampOffMat);
+      const yellowLamp = new THREE.Mesh(this.shared.tlLampGeo, this.shared.lampOffMat);
       yellowLamp.position.set(-6.18, 5.85, 0.26);
       group.add(yellowLamp);
 
-      const leftLamp = new THREE.Mesh(lampGeo, this.shared.lampLeftOffMat);
+      const leftLamp = new THREE.Mesh(this.shared.tlLampGeo, this.shared.lampLeftOffMat);
       leftLamp.position.set(-5.22, 5.85, 0.26);
       group.add(leftLamp);
 
-      const greenLamp = new THREE.Mesh(lampGeo, this.shared.lampOffMat);
+      const greenLamp = new THREE.Mesh(this.shared.tlLampGeo, this.shared.lampOffMat);
       greenLamp.position.set(-4.26, 5.85, 0.26);
       group.add(greenLamp);
 
@@ -632,13 +637,17 @@
           this.scene.add(blockGroup);
           this.blockGroups.push({ cx, cz, group: blockGroup });
 
-          // 단차가 있는 보도블록 인도 + 경계석 (외부 보도블록 텍스처 적용)
-          const swTex = assets
-            ? assets.getTiledTexture('sidewalk', Math.max(2, Math.round(w / 5)), Math.max(2, Math.round(d / 5)))
-            : null;
-          const sidewalkMat = swTex
-            ? new THREE.MeshStandardMaterial({ map: swTex, roughness: 0.9, metalness: 0.04 })
-            : new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
+          // 단차가 있는 보도블록 인도 + 경계석 (반복 크기별 재질 캐싱으로 WebGL 바인딩 최소화)
+          const repX = Math.max(2, Math.round(w / 5));
+          const repZ = Math.max(2, Math.round(d / 5));
+          const swKey = `${repX}_${repZ}`;
+          if (!this.sidewalkMatCache[swKey]) {
+            const swTex = assets ? assets.getTiledTexture('sidewalk', repX, repZ) : null;
+            this.sidewalkMatCache[swKey] = swTex
+              ? new THREE.MeshStandardMaterial({ map: swTex, roughness: 0.9, metalness: 0.04 })
+              : new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
+          }
+          const sidewalkMat = this.sidewalkMatCache[swKey];
 
           const sidewalk = new THREE.Mesh(new THREE.BoxGeometry(w, curbH, d), sidewalkMat);
           sidewalk.position.set(cx, curbH / 2, cz);
@@ -1461,12 +1470,25 @@
         ai.x += dir.dx * ai.speed * dt;
         ai.z += dir.dz * ai.speed * dt;
 
-        // 격자 끝 교차로 도달 시 내부 방향으로 자연스럽게 우/좌회전 순환
-        const boundLimit = this.maxCoord + 8;
-        if (Math.abs(ai.x) > boundLimit || Math.abs(ai.z) > boundLimit) {
-          const nearestIx = this._nearestIndex(ai.x);
-          const nearestIz = this._nearestIndex(ai.z);
+        // 격자 끝 교차로 도달 시 텔레포트 없이 중심선에서 자연스럽게 내부 방향으로 회전 순환
+        const nearestIx = this._nearestIndex(ai.x);
+        const nearestIz = this._nearestIndex(ai.z);
+        const nearX = this.gridCoords[nearestIx];
+        const nearZ = this.gridCoords[nearestIz];
+        const atOuterEdge =
+          (nearestIx === 0 && dir.dx < 0) ||
+          (nearestIx === this.cfg.GRID_COUNT - 1 && dir.dx > 0) ||
+          (nearestIz === 0 && dir.dz < 0) ||
+          (nearestIz === this.cfg.GRID_COUNT - 1 && dir.dz > 0);
+        const passedCenter =
+          (dir.dx > 0 && ai.x >= nearX) ||
+          (dir.dx < 0 && ai.x <= nearX) ||
+          (dir.dz > 0 && ai.z >= nearZ) ||
+          (dir.dz < 0 && ai.z <= nearZ);
+
+        if ((atOuterEdge && passedCenter) || Math.abs(ai.x) > this.maxCoord + 8 || Math.abs(ai.z) > this.maxCoord + 8) {
           const turnOptions = [0, 1, 2, 3].filter((dIdx) => {
+            if (dIdx === (ai.dirIdx + 2) % 4) return false; // 180도 급유턴 방지
             const d = DIRECTIONS[dIdx];
             const nix = nearestIx + d.dx;
             const niz = nearestIz + d.dz;
@@ -1475,8 +1497,8 @@
           if (turnOptions.length > 0) {
             ai.dirIdx = turnOptions[Math.floor(Math.random() * turnOptions.length)];
             const nd = DIRECTIONS[ai.dirIdx];
-            ai.x = this.gridCoords[nearestIx] + (-nd.dz) * laneOffset;
-            ai.z = this.gridCoords[nearestIz] + nd.dx * laneOffset;
+            ai.x = nearX + (-nd.dz) * laneOffset;
+            ai.z = nearZ + nd.dx * laneOffset;
           }
         }
 
@@ -1486,7 +1508,7 @@
     }
 
     _enforceRoadBounds(dt) {
-      const halfDrivable = this.cfg.ROAD_WIDTH / 2 - 1.05; // 차폭 절반 여유 반영
+      const halfDrivable = this.cfg.ROAD_WIDTH / 2 - 1.15; // 차폭 여유 반영
 
       // 외곽 맵 끝 경계
       if (Math.abs(this.carX) > this.worldBound) {
@@ -1640,13 +1662,38 @@
             }
             this._assignNextMission(this.navMission.nextIx, this.navMission.nextIz, this.navMission.exitDirIdx);
           } else if (mDist > halfRoad + 22) {
-            const newDirIdx = this._getDominantDirectionIndex(fwdX, fwdZ);
-            const nd = DIRECTIONS[newDirIdx];
-            const nextIx = Math.max(0, Math.min(this.cfg.GRID_COUNT - 1, this._nearestIndex(this.carX) + nd.dx));
-            const nextIz = Math.max(0, Math.min(this.cfg.GRID_COUNT - 1, this._nearestIndex(this.carZ) + nd.dz));
-            this._assignNextMission(nextIx, nextIz, newDirIdx);
+            this._reassignForwardMission(fwdX, fwdZ);
           }
         }
+      }
+    }
+
+    _reassignForwardMission(fwdX, fwdZ) {
+      const newDirIdx = this._getDominantDirectionIndex(fwdX, fwdZ);
+      const nd = DIRECTIONS[newDirIdx];
+      let bestInter = null;
+      let bestFwd = Infinity;
+
+      for (let i = 0; i < this.intersections.length; i += 1) {
+        const inter = this.intersections[i];
+        const toX = inter.x - this.carX;
+        const toZ = inter.z - this.carZ;
+        const fwdDist = toX * nd.dx + toZ * nd.dz;
+        const latDist = Math.abs(toX * (-nd.dz) + toZ * nd.dx);
+        if (fwdDist > 8 && latDist < this.cfg.BLOCK_SIZE * 0.5 && fwdDist < bestFwd) {
+          bestFwd = fwdDist;
+          bestInter = inter;
+        }
+      }
+
+      if (bestInter) {
+        this._assignNextMission(bestInter.ix, bestInter.iz, newDirIdx);
+      } else {
+        const nearIx = this._nearestIndex(this.carX);
+        const nearIz = this._nearestIndex(this.carZ);
+        const nextIx = Math.max(0, Math.min(this.cfg.GRID_COUNT - 1, nearIx + nd.dx));
+        const nextIz = Math.max(0, Math.min(this.cfg.GRID_COUNT - 1, nearIz + nd.dz));
+        this._assignNextMission(nextIx, nextIz, newDirIdx);
       }
     }
 
@@ -1658,12 +1705,13 @@
         const ai = this.aiCars[i];
         const dist = Math.hypot(ai.x - this.carX, ai.z - this.carZ);
         if (dist < 2.65) {
-          // 충돌 반발
+          // 충돌 반발 및 잔여 가속도 초기화
           const pushX = (this.carX - ai.x) / Math.max(0.1, dist);
           const pushZ = (this.carZ - ai.z) / Math.max(0.1, dist);
           this.carX += pushX * 0.9;
           this.carZ += pushZ * 0.9;
           this.speed = 0;
+          this.currentAccel = 0;
           this._applyPenaltyLife('차량 접촉 사고!');
           return;
         }
@@ -1672,9 +1720,11 @@
       // 보행자 충돌 판정
       for (let i = 0; i < this.pedestrians.length; i += 1) {
         const ped = this.pedestrians[i];
+        if (!ped.mesh.visible) continue;
         const dist = Math.hypot(ped.mesh.position.x - this.carX, ped.mesh.position.z - this.carZ);
         if (dist < 1.9 && Math.abs(this.speed) > 0.8) {
           this.speed = 0;
+          this.currentAccel = 0;
           this._applyPenaltyLife('보행자 주의! 횡단보도 앞 일시정지');
           return;
         }
@@ -1959,6 +2009,19 @@
 
     dispose() {
       global.removeEventListener('resize', this._onResize);
+      if (this.shared.lampLeftOnMat && this.shared.lampLeftOnMat.map) {
+        this.shared.lampLeftOnMat.map.dispose();
+      }
+      if (this.shared.lampLeftOffMat && this.shared.lampLeftOffMat.map) {
+        this.shared.lampLeftOffMat.map.dispose();
+      }
+      Object.values(this.sidewalkMatCache || {}).forEach((mat) => {
+        if (mat.map) mat.map.dispose();
+        mat.dispose();
+      });
+      if (this.scene) {
+        this.scene.clear();
+      }
       if (this.renderer) {
         this.renderer.dispose();
       }

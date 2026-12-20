@@ -317,6 +317,7 @@
       active: false,
       anchorDeg: null,
       rawDeg: 0,
+      hasPrevRaw: false,
       steer: 0,
       steerDeg: 0
     };
@@ -365,7 +366,12 @@
         tilt = typeof e.gamma === 'number' ? e.gamma : 0;
       }
 
+      // 기기 수직 상태 근처 짐벌락(순간 180도 급변) 튐 방지
+      if (gyroState.hasPrevRaw && Math.abs(tilt - gyroState.rawDeg) > 45) {
+        return;
+      }
       gyroState.rawDeg = tilt;
+      gyroState.hasPrevRaw = true;
       if (gyroState.anchorDeg === null) {
         gyroState.anchorDeg = tilt;
       }
@@ -395,6 +401,7 @@
         }
       }
       gyroState.anchorDeg = null;
+      gyroState.hasPrevRaw = false;
       gyroState.steer = 0;
       gyroState.steerDeg = 0;
       if (!gyroState.active) {
@@ -408,6 +415,8 @@
         gyroState.active = false;
         global.removeEventListener('deviceorientation', handleDeviceOrientation);
       }
+      gyroState.anchorDeg = null;
+      gyroState.hasPrevRaw = false;
       gyroState.steer = 0;
       gyroState.steerDeg = 0;
     }
@@ -574,7 +583,7 @@
     });
 
     function pauseGame() {
-      if (!game) return;
+      if (!game || game.state !== 'PLAYING') return;
       game.setPaused(true);
       sound.updateEngine(0, false);
       sound.stopBgm();
@@ -582,16 +591,24 @@
     }
 
     function resumeGame() {
-      if (!game) return;
+      if (!game || game.state !== 'PAUSED') return;
       dom.pauseOverlay.classList.add('hidden');
       game.setPaused(false);
-      sound.startBgm(activeCourse);
+      sound.resumeBgm(activeCourse);
     }
+
+    // 백그라운드 탭 전환 또는 앱 전환 시 자동 일시정지 (사고 및 오디오 지속 방지)
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && game && game.state === 'PLAYING') {
+        pauseGame();
+      }
+    });
 
     function returnToMenu() {
       motion.stop();
       disableGyroControl();
       Object.keys(touchState).forEach((k) => { touchState[k] = false; });
+      document.body.classList.remove('has-touch-controls');
       if (game) game.returnToMenu();
       sound.updateEngine(0, false);
       sound.startBgm('menu');
@@ -671,6 +688,7 @@
       }
 
       const showTouchPad = handMode === 'touch' || handMode === 'gyro';
+      document.body.classList.toggle('has-touch-controls', showTouchPad);
       dom.touchControls.classList.toggle('hidden', !showTouchPad);
       dom.touchSteerPad.classList.toggle('hidden', handMode !== 'touch');
       dom.tbtnGyroCenter.classList.toggle('hidden', handMode !== 'gyro');
