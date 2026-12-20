@@ -45,6 +45,10 @@
       this.aiCars = [];
       this.shared = {};
       this.isMobile = Boolean(global.GAME_CONFIG && global.GAME_CONFIG.IS_MOBILE);
+      this.isLightweight = Boolean(
+        global.AssetManager && global.AssetManager.loadedQuality === 'fast'
+      );
+      this.minimapCounter = 0;
 
       this.playerCar = null;
       this.frontWheelPivots = [];
@@ -116,26 +120,30 @@
       const THREE = global.THREE;
 
       this.scene = new THREE.Scene();
-      // 밝은 주간 도심 하늘색 (모바일은 가시거리 단축으로 GPU 부하 절감)
+      // 밝은 주간 도심 하늘색 (경량 모드에서는 가시거리 단축으로 GPU 부하 절감)
       this.scene.background = new THREE.Color(0x93c5fd);
-      this.scene.fog = this.isMobile
-        ? new THREE.Fog(0xbfdbfe, 75, 190)
+      this.scene.fog = this.isLightweight
+        ? new THREE.Fog(0xbfdbfe, 68, 175)
         : new THREE.Fog(0xbfdbfe, 130, 340);
 
       const width = this.container.clientWidth || global.innerWidth;
       const height = this.container.clientHeight || global.innerHeight;
-      this.camera = new THREE.PerspectiveCamera(66, width / height, 0.1, this.isMobile ? 210 : 380);
+      this.camera = new THREE.PerspectiveCamera(66, width / height, 0.1, this.isLightweight ? 190 : 380);
       this.camLookTarget = new THREE.Vector3(0, 1.4, -10);
 
       this.renderer = new THREE.WebGLRenderer({
-        antialias: !this.isMobile,
+        antialias: !this.isLightweight,
         powerPreference: 'high-performance'
       });
       this.renderer.setSize(width, height);
-      this.renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, this.isMobile ? 1.15 : 2));
+      this.renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, this.isLightweight ? 1.0 : 2));
       this.renderer.outputEncoding = THREE.sRGBEncoding;
-      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 1.12;
+      if (!this.isLightweight) {
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.12;
+      } else {
+        this.renderer.toneMapping = THREE.NoToneMapping;
+      }
       this.container.innerHTML = '';
       this.container.appendChild(this.renderer.domElement);
 
@@ -177,7 +185,32 @@
       this.shared.tlArmGeo = new THREE.BoxGeometry(8.2, 0.22, 0.22);
       this.shared.tlHousingGeo = new THREE.BoxGeometry(4.2, 1.12, 0.48);
       this.shared.tlLampGeo = new THREE.CircleGeometry(0.35, 16);
+      this.shared.buildingWindowTex = this._createBuildingWindowTexture();
       this.sidewalkMatCache = {};
+    }
+
+    _createBuildingWindowTexture() {
+      const THREE = global.THREE;
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(0, 0, 128, 256);
+
+      // 도심 건물 유리창 그리드 패턴
+      for (let y = 12; y < 248; y += 22) {
+        for (let x = 10; x < 118; x += 22) {
+          ctx.fillStyle = (x + y) % 44 === 0 ? '#38bdf8' : '#1e3a5f';
+          ctx.fillRect(x, y, 14, 14);
+        }
+      }
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
     }
 
     _createLeftArrowTexture(isOn) {
@@ -229,16 +262,18 @@
       baseGround.position.y = -0.06;
       this.scene.add(baseGround);
 
-      // 2. 아스팔트 도로망 (가로/세로, 외부 아스팔트 텍스처 적용)
+      // 2. 아스팔트 도로망 (경량 모드에서는 Lambert 셰이더로 GPU 부하 절감)
       const assets = global.AssetManager;
       const nsAsphaltTex = assets ? assets.getTiledTexture('asphalt', 3, Math.round(totalSpan / 8)) : null;
       const ewAsphaltTex = assets ? assets.getTiledTexture('asphalt', Math.round(totalSpan / 8), 3) : null;
-      const nsAsphaltMat = nsAsphaltTex
-        ? new THREE.MeshStandardMaterial({ map: nsAsphaltTex, roughness: 0.92, metalness: 0.05 })
-        : new THREE.MeshLambertMaterial({ color: 0x334155 });
-      const ewAsphaltMat = ewAsphaltTex
-        ? new THREE.MeshStandardMaterial({ map: ewAsphaltTex, roughness: 0.92, metalness: 0.05 })
-        : new THREE.MeshLambertMaterial({ color: 0x334155 });
+      const makeRoadMat = (tex) => {
+        if (!tex) return new THREE.MeshLambertMaterial({ color: 0x334155 });
+        return this.isLightweight
+          ? new THREE.MeshLambertMaterial({ map: tex })
+          : new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92, metalness: 0.05 });
+      };
+      const nsAsphaltMat = makeRoadMat(nsAsphaltTex);
+      const ewAsphaltMat = makeRoadMat(ewAsphaltTex);
       const yellowLineMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
       const whiteLineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
 
@@ -256,51 +291,68 @@
         this.scene.add(ewRoad);
       });
 
-      // 3. 차선(중앙 황색 복선 + 백색 점선) 구간별 배치 (사거리 내부 제외)
+      // 3. 차선(중앙 황색 복선 + 백색 점선) InstancedMesh 일괄 배칭 (드로우콜 1,600개 -> 2개!)
       const segLen = this.cfg.BLOCK_SIZE - roadW - 14;
-      const centerLineGeoZ = new THREE.PlaneGeometry(0.22, segLen);
-      const centerLineGeoX = new THREE.PlaneGeometry(segLen, 0.22);
-      const dashGeoZ = new THREE.PlaneGeometry(0.18, 3.6);
-      const dashGeoX = new THREE.PlaneGeometry(3.6, 0.18);
+      const centerGeo = new THREE.PlaneGeometry(0.22, segLen);
+      centerGeo.rotateX(-Math.PI / 2);
+      const dashGeo = new THREE.PlaneGeometry(0.18, 3.6);
+      dashGeo.rotateX(-Math.PI / 2);
 
-      for (let i = 0; i < this.gridCoords.length; i += 1) {
+      const nGrid = this.gridCoords.length;
+      const maxCenters = nGrid * (nGrid - 1) * 4 + 8;
+      const centerInst = new THREE.InstancedMesh(centerGeo, yellowLineMat, maxCenters);
+
+      const dashSteps = Math.floor((segLen - 6) / 7) + 2;
+      const maxDashes = nGrid * (nGrid - 1) * 4 * dashSteps + 16;
+      const dashInst = new THREE.InstancedMesh(dashGeo, whiteLineMat, maxDashes);
+
+      const dummy = new THREE.Object3D();
+      let cIdx = 0;
+      let dIdx = 0;
+
+      for (let i = 0; i < nGrid; i += 1) {
         const roadCoord = this.gridCoords[i];
 
-        for (let j = 0; j < this.gridCoords.length - 1; j += 1) {
+        for (let j = 0; j < nGrid - 1; j += 1) {
           const mid = (this.gridCoords[j] + this.gridCoords[j + 1]) / 2;
 
           // NS 도로 중앙 황색 복선
           [-0.16, 0.16].forEach((off) => {
-            const line = new THREE.Mesh(centerLineGeoZ, yellowLineMat);
-            line.rotation.x = -Math.PI / 2;
-            line.position.set(roadCoord + off, 0.02, mid);
-            this.scene.add(line);
+            dummy.position.set(roadCoord + off, 0.02, mid);
+            dummy.rotation.set(0, 0, 0);
+            dummy.updateMatrix();
+            centerInst.setMatrixAt(cIdx++, dummy.matrix);
           });
 
           // EW 도로 중앙 황색 복선
           [-0.16, 0.16].forEach((off) => {
-            const line = new THREE.Mesh(centerLineGeoX, yellowLineMat);
-            line.rotation.x = -Math.PI / 2;
-            line.position.set(mid, 0.02, roadCoord + off);
-            this.scene.add(line);
+            dummy.position.set(mid, 0.02, roadCoord + off);
+            dummy.rotation.set(0, Math.PI / 2, 0);
+            dummy.updateMatrix();
+            centerInst.setMatrixAt(cIdx++, dummy.matrix);
           });
 
           // 편도 2차선 구분 점선
           for (let d = -segLen / 2 + 3; d <= segLen / 2 - 3; d += 7) {
             [-this.cfg.LANE_WIDTH, this.cfg.LANE_WIDTH].forEach((laneOff) => {
-              const dz = new THREE.Mesh(dashGeoZ, whiteLineMat);
-              dz.rotation.x = -Math.PI / 2;
-              dz.position.set(roadCoord + laneOff, 0.02, mid + d);
-              this.scene.add(dz);
+              dummy.position.set(roadCoord + laneOff, 0.02, mid + d);
+              dummy.rotation.set(0, 0, 0);
+              dummy.updateMatrix();
+              dashInst.setMatrixAt(dIdx++, dummy.matrix);
 
-              const dx = new THREE.Mesh(dashGeoX, whiteLineMat);
-              dx.rotation.x = -Math.PI / 2;
-              dx.position.set(mid + d, 0.02, roadCoord + laneOff);
-              this.scene.add(dx);
+              dummy.position.set(mid + d, 0.02, roadCoord + laneOff);
+              dummy.rotation.set(0, Math.PI / 2, 0);
+              dummy.updateMatrix();
+              dashInst.setMatrixAt(dIdx++, dummy.matrix);
             });
           }
         }
       }
+      centerInst.count = cIdx;
+      centerInst.instanceMatrix.needsUpdate = true;
+      dashInst.count = dIdx;
+      dashInst.instanceMatrix.needsUpdate = true;
+      this.scene.add(centerInst, dashInst);
 
       // 4. 사거리(횡단보도, 정지선, 4방향 신호등, 보행자) 생성
       this._buildIntersections(halfRoad, whiteLineMat);
@@ -311,59 +363,59 @@
 
     _buildIntersections(halfRoad, whiteLineMat) {
       const THREE = global.THREE;
-      const stripeGeoNS = new THREE.PlaneGeometry(0.85, 3.4);
-      const stripeGeoEW = new THREE.PlaneGeometry(3.4, 0.85);
-      const stopLineGeoNS = new THREE.PlaneGeometry(halfRoad - 1.0, 0.55);
-      const stopLineGeoEW = new THREE.PlaneGeometry(0.55, halfRoad - 1.0);
+      const stripeGeo = new THREE.PlaneGeometry(0.85, 3.4);
+      stripeGeo.rotateX(-Math.PI / 2);
+      const stopLineGeo = new THREE.PlaneGeometry(halfRoad - 1.0, 0.55);
+      stopLineGeo.rotateX(-Math.PI / 2);
+
+      const nGrid = this.gridCoords.length;
+      const stripeSteps = Math.floor((halfRoad * 2 - 2.8) / 1.8) + 2;
+      const maxStripes = nGrid * nGrid * 4 * stripeSteps + 32;
+      const stripeInst = new THREE.InstancedMesh(stripeGeo, whiteLineMat, maxStripes);
+      const stopInst = new THREE.InstancedMesh(stopLineGeo, whiteLineMat, nGrid * nGrid * 4 + 16);
+
+      const dummy = new THREE.Object3D();
+      let sIdx = 0;
+      let stIdx = 0;
 
       const splitHalf =
         this.cfg.STRAIGHT_SEC + this.cfg.YELLOW_SEC + this.cfg.LEFT_SEC + this.cfg.YELLOW_SEC + this.cfg.ALL_RED_SEC;
       const simulHalf = this.cfg.SIMUL_SEC + this.cfg.YELLOW_SEC + this.cfg.ALL_RED_SEC;
 
-      for (let ix = 0; ix < this.gridCoords.length; ix += 1) {
-        for (let iz = 0; iz < this.gridCoords.length; iz += 1) {
+      for (let ix = 0; ix < nGrid; ix += 1) {
+        for (let iz = 0; iz < nGrid; iz += 1) {
           const cx = this.gridCoords[ix];
           const cz = this.gridCoords[iz];
 
-          // 4면 횡단보도 + 정지선
+          // 4면 횡단보도 InstancedMesh 배칭 (3,500개+ -> 1개 드로우콜!)
           for (let s = -halfRoad + 1.4; s <= halfRoad - 1.4; s += 1.8) {
-            // 북쪽 & 남쪽 횡단보도
             [cz - halfRoad - 2.2, cz + halfRoad + 2.2].forEach((zPos) => {
-              const stripe = new THREE.Mesh(stripeGeoNS, whiteLineMat);
-              stripe.rotation.x = -Math.PI / 2;
-              stripe.position.set(cx + s, 0.025, zPos);
-              this.scene.add(stripe);
+              dummy.position.set(cx + s, 0.025, zPos);
+              dummy.rotation.set(0, 0, 0);
+              dummy.updateMatrix();
+              stripeInst.setMatrixAt(sIdx++, dummy.matrix);
             });
-            // 서쪽 & 동쪽 횡단보도
             [cx - halfRoad - 2.2, cx + halfRoad + 2.2].forEach((xPos) => {
-              const stripe = new THREE.Mesh(stripeGeoEW, whiteLineMat);
-              stripe.rotation.x = -Math.PI / 2;
-              stripe.position.set(xPos, 0.025, cz + s);
-              this.scene.add(stripe);
+              dummy.position.set(xPos, 0.025, cz + s);
+              dummy.rotation.set(0, Math.PI / 2, 0);
+              dummy.updateMatrix();
+              stripeInst.setMatrixAt(sIdx++, dummy.matrix);
             });
           }
 
-          // 우측 통행 기준 4개 진입 정지선
+          // 우측 통행 기준 4개 진입 정지선 InstancedMesh 배칭
           const stopOffset = halfRoad + 4.8;
-          const stopN = new THREE.Mesh(stopLineGeoNS, whiteLineMat);
-          stopN.rotation.x = -Math.PI / 2;
-          stopN.position.set(cx + halfRoad / 2, 0.028, cz + stopOffset);
-          this.scene.add(stopN);
-
-          const stopS = new THREE.Mesh(stopLineGeoNS, whiteLineMat);
-          stopS.rotation.x = -Math.PI / 2;
-          stopS.position.set(cx - halfRoad / 2, 0.028, cz - stopOffset);
-          this.scene.add(stopS);
-
-          const stopE = new THREE.Mesh(stopLineGeoEW, whiteLineMat);
-          stopE.rotation.x = -Math.PI / 2;
-          stopE.position.set(cx - stopOffset, 0.028, cz + halfRoad / 2);
-          this.scene.add(stopE);
-
-          const stopW = new THREE.Mesh(stopLineGeoEW, whiteLineMat);
-          stopW.rotation.x = -Math.PI / 2;
-          stopW.position.set(cx + stopOffset, 0.028, cz - halfRoad / 2);
-          this.scene.add(stopW);
+          [
+            { x: cx + halfRoad / 2, z: cz + stopOffset, r: 0 },
+            { x: cx - halfRoad / 2, z: cz - stopOffset, r: 0 },
+            { x: cx - stopOffset, z: cz + halfRoad / 2, r: Math.PI / 2 },
+            { x: cx + stopOffset, z: cz - halfRoad / 2, r: Math.PI / 2 }
+          ].forEach((st) => {
+            dummy.position.set(st.x, 0.028, st.z);
+            dummy.rotation.set(0, st.r, 0);
+            dummy.updateMatrix();
+            stopInst.setMatrixAt(stIdx++, dummy.matrix);
+          });
 
           // 4방향 한국형 4구 신호등 (거리 컬링용 그룹으로 묶어 배치)
           const lightContainer = new THREE.Group();
@@ -405,6 +457,12 @@
           this.intersections.push(intersection);
         }
       }
+
+      stripeInst.count = sIdx;
+      stripeInst.instanceMatrix.needsUpdate = true;
+      stopInst.count = stIdx;
+      stopInst.instanceMatrix.needsUpdate = true;
+      this.scene.add(stripeInst, stopInst);
     }
 
     _createTrafficLight(x, z, rotY, parentGroup) {
@@ -601,7 +659,6 @@
       const curbEdgeMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8 });
       const trunkMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
       const foliageMat = new THREE.MeshLambertMaterial({ color: 0x15803d });
-      const windowMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
 
       const trunkGeo = new THREE.CylinderGeometry(0.22, 0.28, 2.2, 6);
       const foliageGeo = new THREE.DodecahedronGeometry(1.45, 0);
@@ -637,15 +694,19 @@
           this.scene.add(blockGroup);
           this.blockGroups.push({ cx, cz, group: blockGroup });
 
-          // 단차가 있는 보도블록 인도 + 경계석 (반복 크기별 재질 캐싱으로 WebGL 바인딩 최소화)
+          // 단차가 있는 보도블록 인도 + 경계석 (반복 크기별 재질 캐싱, 경량 모드 Lambert)
           const repX = Math.max(2, Math.round(w / 5));
           const repZ = Math.max(2, Math.round(d / 5));
           const swKey = `${repX}_${repZ}`;
           if (!this.sidewalkMatCache[swKey]) {
             const swTex = assets ? assets.getTiledTexture('sidewalk', repX, repZ) : null;
-            this.sidewalkMatCache[swKey] = swTex
-              ? new THREE.MeshStandardMaterial({ map: swTex, roughness: 0.9, metalness: 0.04 })
-              : new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
+            if (swTex) {
+              this.sidewalkMatCache[swKey] = this.isLightweight
+                ? new THREE.MeshLambertMaterial({ map: swTex })
+                : new THREE.MeshStandardMaterial({ map: swTex, roughness: 0.9, metalness: 0.04 });
+            } else {
+              this.sidewalkMatCache[swKey] = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
+            }
           }
           const sidewalkMat = this.sidewalkMatCache[swKey];
 
@@ -781,24 +842,19 @@
                 } else {
                   const bW = cellW * (0.65 + (seed % 5) * 0.04);
                   const bD = cellD * (0.65 + ((seed + 2) % 5) * 0.04);
-                  const bH = 10 + (seed % 6) * 4.5;
+                  const bH = 11 + (seed % 6) * 4.5;
                   const color = BUILDING_PALETTE[seed % BUILDING_PALETTE.length];
 
+                  // 초경량 단일 메시 + 공유 유리창 패턴 텍스처로 도심 빌딩 디테일과 60fps 동시 확보
                   const building = new THREE.Mesh(
                     new THREE.BoxGeometry(bW, bH, bD),
-                    new THREE.MeshLambertMaterial({ color })
+                    new THREE.MeshLambertMaterial({
+                      color,
+                      map: this.shared.buildingWindowTex
+                    })
                   );
                   building.position.set(bx, curbH + bH / 2, bz);
                   blockGroup.add(building);
-
-                  for (let wy = 3.2; wy < bH - 1.5; wy += 3.2) {
-                    const band = new THREE.Mesh(
-                      new THREE.BoxGeometry(bW + 0.08, 1.05, bD + 0.08),
-                      windowMat
-                    );
-                    band.position.set(bx, curbH + wy, bz);
-                    blockGroup.add(band);
-                  }
                 }
               }
             }
@@ -1101,14 +1157,14 @@
         return;
       }
 
-      // 1. 비대칭 페달 램프 + Jerk 제한 (부드러운 출발/가속 유지 + 손 활짝 폄 시 빠른 정차)
+      // 1. 비대칭 제어: 부드러운 출발/가속 유지 + 브레이크 시 양(+)의 관성 즉시 차단 & 신속 정차
       const rawThrottle = Math.max(0, Math.min(1, input.throttle || 0));
       const rawBrake = Math.max(0, Math.min(1, input.brake || 0));
       const rawReverse = input.reverse ? 1 : 0;
 
       const accelRampUp = this.cfg.PEDAL_RAMP_UP || 1.35;
-      const brakeRampUp = this.cfg.BRAKE_RAMP_UP || 4.2;
-      const rampDown = this.cfg.PEDAL_RAMP_DOWN || 2.6;
+      const brakeRampUp = this.cfg.BRAKE_RAMP_UP || 16.0;
+      const rampDown = this.cfg.PEDAL_RAMP_DOWN || 2.8;
 
       const stepPedal = (cur, target, upRate) => {
         const rate = target > cur ? upRate : rampDown;
@@ -1118,20 +1174,25 @@
         return cur + Math.sign(delta) * maxStep;
       };
 
-      this.smoothThrottle = stepPedal(this.smoothThrottle, rawBrake > 0.12 ? 0 : rawThrottle, accelRampUp);
+      if (rawBrake > 0.08) {
+        this.smoothThrottle = 0;
+        this.smoothReverse = 0;
+        if (this.currentAccel > 0) this.currentAccel = 0;
+      } else {
+        this.smoothThrottle = stepPedal(this.smoothThrottle, rawThrottle, accelRampUp);
+        this.smoothReverse = stepPedal(this.smoothReverse, rawReverse, accelRampUp);
+      }
       this.smoothBrake = stepPedal(this.smoothBrake, rawBrake, brakeRampUp);
-      this.smoothReverse = stepPedal(this.smoothReverse, rawBrake > 0.12 ? 0 : rawReverse, accelRampUp);
 
       const isBraking = this.smoothBrake > 0.05;
-      const isReversing = this.smoothReverse > 0.05;
+      const isReversing = this.smoothReverse > 0.05 && !isBraking;
       const isThrottling = this.smoothThrottle > 0.05 && !isBraking;
 
       let targetAccel = 0;
       if (isBraking) {
-        // 최종 정차 직전(5 km/h 이하)만 부드럽게 풀어 빠르고 깔끔하게 정차
         const absSpd = Math.abs(this.speed);
-        const stopEase = 0.58 + 0.42 * Math.min(1, absSpd / 1.5);
-        if (absSpd > 0.03) {
+        const stopEase = 0.84 + 0.16 * Math.min(1, absSpd / 1.0);
+        if (absSpd > 0.04) {
           targetAccel = -Math.sign(this.speed) * this.cfg.BRAKE_RATE * this.smoothBrake * stopEase;
         } else {
           this.speed = 0;
@@ -1246,7 +1307,10 @@
       this._updateCamera(clampedDt);
 
       this.renderer.render(this.scene, this.camera);
-      this._renderMinimap();
+      this.minimapCounter += 1;
+      if (!this.isLightweight || this.minimapCounter % 4 === 0) {
+        this._renderMinimap();
+      }
       this._emitHud(input.steerDeg, isThrottling ? 1 : 0, isBraking ? 1 : 0);
     }
 
@@ -1316,8 +1380,8 @@
     }
 
     _updateDistanceCulling() {
-      const blockRadiusSq = this.isMobile ? 185 * 185 : 320 * 320;
-      const lightRadiusSq = this.isMobile ? 160 * 160 : 280 * 280;
+      const blockRadiusSq = this.isLightweight ? 145 * 145 : 320 * 320;
+      const lightRadiusSq = this.isLightweight ? 130 * 130 : 280 * 280;
 
       for (let i = 0; i < this.blockGroups.length; i += 1) {
         const b = this.blockGroups[i];
@@ -1338,7 +1402,7 @@
 
     _updatePedestrians(dt) {
       const span = this.cfg.ROAD_WIDTH / 2 + 1.4;
-      const pedRadiusSq = this.isMobile ? 135 * 135 : 190 * 190;
+      const pedRadiusSq = this.isLightweight ? 115 * 115 : 190 * 190;
       for (let i = 0; i < this.intersections.length; i += 1) {
         const inter = this.intersections[i];
         // 8x8 대형 맵 60fps 유지: 플레이어 반경 이내 교차로 보행자만 갱신/표시
@@ -2014,6 +2078,9 @@
       }
       if (this.shared.lampLeftOffMat && this.shared.lampLeftOffMat.map) {
         this.shared.lampLeftOffMat.map.dispose();
+      }
+      if (this.shared.buildingWindowTex) {
+        this.shared.buildingWindowTex.dispose();
       }
       Object.values(this.sidewalkMatCache || {}).forEach((mat) => {
         if (mat.map) mat.map.dispose();

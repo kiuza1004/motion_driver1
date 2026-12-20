@@ -1,4 +1,4 @@
-# Motion Driver 1 (v1.8.0)
+# Motion Driver 1 (v1.9.0)
 
 웹캠 모션캡쳐(**MediaPipe Hands**), **Three.js r147**, **MP3 배경음악**을 결합한 3D 드라이브 웹앱입니다. (비용 0원, 별도 빌드 불필요)
 

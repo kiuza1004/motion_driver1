@@ -92,6 +92,10 @@
       this.camera = null;
       this.renderer = null;
       this.isMobile = Boolean(global.GAME_CONFIG && global.GAME_CONFIG.IS_MOBILE);
+      this.isLightweight = Boolean(
+        global.AssetManager && global.AssetManager.loadedQuality === 'fast'
+      );
+      this.minimapCounter = 0;
 
       this.playerCar = null;
       this.brakeLightMat = null;
@@ -171,25 +175,29 @@
       this.dayFogColor = new THREE.Color(0x93c5fd);
       this.tunnelFogColor = new THREE.Color(0x1e293b);
       this.scene.background = this.skyColor.clone();
-      this.scene.fog = this.isMobile
-        ? new THREE.Fog(0x93c5fd, 85, 195)
+      this.scene.fog = this.isLightweight
+        ? new THREE.Fog(0x93c5fd, 75, 185)
         : new THREE.Fog(0x93c5fd, 120, 275);
 
       const width = this.container.clientWidth || global.innerWidth;
       const height = this.container.clientHeight || global.innerHeight;
-      this.camera = new THREE.PerspectiveCamera(64, width / height, 0.1, this.isMobile ? 215 : 320);
+      this.camera = new THREE.PerspectiveCamera(64, width / height, 0.1, this.isLightweight ? 200 : 320);
       this.camera.position.set(2.6, 4.6, 9.2);
       this.camera.lookAt(2.6, 1.4, -22);
 
       this.renderer = new THREE.WebGLRenderer({
-        antialias: !this.isMobile,
+        antialias: !this.isLightweight,
         powerPreference: 'high-performance'
       });
       this.renderer.setSize(width, height);
-      this.renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, this.isMobile ? 1.15 : 2));
+      this.renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, this.isLightweight ? 1.0 : 2));
       this.renderer.outputEncoding = THREE.sRGBEncoding;
-      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 1.1;
+      if (!this.isLightweight) {
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.1;
+      } else {
+        this.renderer.toneMapping = THREE.NoToneMapping;
+      }
       this.container.innerHTML = '';
       this.container.appendChild(this.renderer.domElement);
 
@@ -334,15 +342,17 @@
       this.waterMesh.frustumCulled = false;
       this.scene.add(this.waterMesh);
 
-      // 2. 아스팔트 4차선 + 휴게소/졸음쉼터 확장 리본
+      // 2. 아스팔트 4차선 + 휴게소/졸음쉼터 확장 리본 (경량 모드 Lambert)
       this.roadTexture = assets ? assets.getTiledTexture('asphalt', 3, 1) : null;
       const roadMat = this.roadTexture
-        ? new THREE.MeshStandardMaterial({
-            map: this.roadTexture,
-            roughness: 0.9,
-            metalness: 0.05,
-            side: THREE.DoubleSide
-          })
+        ? (this.isLightweight
+            ? new THREE.MeshLambertMaterial({ map: this.roadTexture, side: THREE.DoubleSide })
+            : new THREE.MeshStandardMaterial({
+                map: this.roadTexture,
+                roughness: 0.9,
+                metalness: 0.05,
+                side: THREE.DoubleSide
+              }))
         : new THREE.MeshLambertMaterial({ color: 0x334155, side: THREE.DoubleSide });
 
       this.roadMesh = new THREE.Mesh(this._createRibbonGeometry(RIBBON_SLICES), roadMat);
@@ -968,13 +978,18 @@
         }
       );
 
-      // 1-2. 강물 리본 (대교 아래 -4.6m에 항시 배치되어 다리 아래로 파란 강물이 자연스럽게 펼쳐짐)
-      writeStrip(
-        this.waterMesh,
-        () => -150,
-        () => 160,
-        (pt) => pt.y - 4.6
-      );
+      // 1-2. 강물 리본 (대교 인근 구간에서만 활성화해 평상시 오버드로우 제거)
+      const ws = wrapS(this.playerS);
+      const nearBridge = ws >= 2540 && ws <= 3640;
+      this.waterMesh.visible = nearBridge;
+      if (nearBridge) {
+        writeStrip(
+          this.waterMesh,
+          () => -150,
+          () => 160,
+          (pt) => pt.y - 4.6
+        );
+      }
 
       // 2. 아스팔트 도로 + 우측 쉼터/휴게소 확장 베이 리본
       writeStrip(
@@ -1025,8 +1040,8 @@
       }
 
       // 2. 도로변 가로등·가로수 배치 (터널/대교/쉼터 구역 자동 회피)
-      const propSpacing = this.isMobile ? 26 : 20;
-      const maxPropDist = this.isMobile ? 185 : 255;
+      const propSpacing = this.isLightweight ? 28 : 20;
+      const maxPropDist = this.isLightweight ? 175 : 255;
       const basePropS = Math.floor(this.playerS / propSpacing) * propSpacing;
       for (let i = 0; i < this.sceneryPool.length; i += 1) {
         const item = this.sceneryPool[i];
@@ -1062,7 +1077,7 @@
 
       // 3. 코스 고정 시설물 (표지판, 졸음쉼터, 휴게소, 터널 아치, 대교 주탑)
       const curModS = wrapS(this.playerS);
-      const mobileMaxFeat = this.isMobile ? 195 : 275;
+      const mobileMaxFeat = this.isLightweight ? 185 : 275;
       for (let i = 0; i < this.courseFeatures.length; i += 1) {
         const feat = this.courseFeatures[i];
         let ds = feat.s - curModS;
@@ -1154,12 +1169,12 @@
       // 쉼터/휴게소 내부에서는 0 km/h 완전 정차 휴식 허용!
       const effectiveMinSpeed = isInRestBay ? 0 : this.cfg.MIN_SPEED;
 
-      // 1. 비대칭 페달 램프 및 Jerk 제한 물리 (부드러운 가속 + 신속한 제동)
+      // 1. 비대칭 제어: 부드러운 가속 유지 + 브레이크 시 양(+)의 관성 즉시 차단 & 신속 제동
       const rawThrottle = Math.max(0, Math.min(1, input.throttle || 0));
       const rawBrake = Math.max(0, Math.min(1, input.brake || 0));
       const accelRampUp = this.cfg.PEDAL_RAMP_UP || 1.5;
-      const brakeRampUp = this.cfg.BRAKE_RAMP_UP || 4.0;
-      const rampDown = this.cfg.PEDAL_RAMP_DOWN || 2.6;
+      const brakeRampUp = this.cfg.BRAKE_RAMP_UP || 16.0;
+      const rampDown = this.cfg.PEDAL_RAMP_DOWN || 2.8;
 
       const stepPedal = (cur, target, upRate) => {
         const rate = target > cur ? upRate : rampDown;
@@ -1169,12 +1184,17 @@
         return cur + Math.sign(delta) * maxStep;
       };
 
-      this.smoothThrottle = stepPedal(this.smoothThrottle, rawBrake > 0.12 ? 0 : rawThrottle, accelRampUp);
+      if (rawBrake > 0.08) {
+        this.smoothThrottle = 0;
+        if (this.currentAccel > 0) this.currentAccel = 0;
+      } else {
+        this.smoothThrottle = stepPedal(this.smoothThrottle, rawThrottle, accelRampUp);
+      }
       this.smoothBrake = stepPedal(this.smoothBrake, rawBrake, brakeRampUp);
 
       let targetAccel = 0;
       if (this.smoothBrake > 0.05) {
-        const minEase = 0.55 + 0.45 * Math.min(1, Math.max(0, this.speed - effectiveMinSpeed) / 6);
+        const minEase = 0.82 + 0.18 * Math.min(1, Math.max(0, this.speed - effectiveMinSpeed) / 4);
         targetAccel = -this.cfg.BRAKE_RATE * this.smoothBrake * minEase;
       } else if (this.smoothThrottle > 0.05) {
         const topEase = Math.min(1, Math.max(0.15, (this.cfg.MAX_SPEED - this.speed) / 10));
@@ -1283,7 +1303,10 @@
       this.camera.lookAt(aheadPt.x, aheadPt.y, aheadPt.z);
 
       this.renderer.render(this.scene, this.camera);
-      this._renderHighwayMinimap();
+      this.minimapCounter += 1;
+      if (!this.isLightweight || this.minimapCounter % 4 === 0) {
+        this._renderHighwayMinimap();
+      }
       this._emitHud(input.steerDeg, this.smoothThrottle, this.smoothBrake);
     }
 

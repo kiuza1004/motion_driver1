@@ -11,6 +11,12 @@
   ];
 
   const FINGERTIP_INDICES = [8, 12, 16, 20];
+  const FINGER_JOINTS = [
+    [6, 8],   // 검지 PIP, TIP
+    [10, 12], // 중지 PIP, TIP
+    [14, 16], // 약지 PIP, TIP
+    [18, 20]  // 소지 PIP, TIP
+  ];
 
   /**
    * 웹캠 + MediaPipe Hands 기반 모션캡쳐 컨트롤러
@@ -41,6 +47,7 @@
       this.oneHandAnchorX = null;
       this.oneHandAnchorTilt = null;
       this.oneHandCalibCount = 0;
+      this.previewVisible = true;
 
       this.state = {
         steer: 0,           // -1 (좌) ~ +1 (우)
@@ -60,6 +67,10 @@
     setHandMode(mode) {
       this.handMode = mode === 'one_hand' ? 'one_hand' : 'two_hand';
       this.resetOneHandAnchor();
+      this.state.steer = 0;
+      this.state.steerDeg = 0;
+      this.state.throttle = 0;
+      this.state.brake = 0;
       if (this.hands) {
         this.hands.setOptions({
           maxNumHands: this.handMode === 'one_hand' ? 1 : 2
@@ -81,20 +92,26 @@
       this.controlMode = mode;
     }
 
+    setPreviewVisible(visible) {
+      this.previewVisible = Boolean(visible);
+    }
+
     getState() {
       const now = performance.now();
       const elapsed = now - this.state.lastValidTime;
       const requiredHands = this.handMode === 'one_hand' ? 1 : 2;
 
-      // 필요한 손이 시야에서 벗어나면 유예 시간 후 서서히 중립 복귀 (급정지/급변 방지)
+      // 필요한 손이 시야에서 벗어나면 브레이크 중엔 제동 유지, 가속 중엔 유예 후 부드럽게 해제
       if (this.state.handsDetected < requiredHands && elapsed > this.config.LOST_HAND_GRACE_MS) {
         if (this.handMode === 'one_hand') {
           this.resetOneHandAnchor();
         }
         this.state.steer *= 0.90;
         this.state.steerDeg *= 0.90;
-        this.state.throttle *= 0.88;
-        this.state.brake *= 0.88;
+        this.state.throttle *= 0.72;
+        if (this.state.brake < 0.25) {
+          this.state.brake *= 0.85;
+        }
         if (Math.abs(this.state.steer) < 0.01) {
           this.state.steer = 0;
           this.state.steerDeg = 0;
@@ -249,10 +266,14 @@
         }
       }
 
-      this._drawPreview(results.image, handsData);
+      if (this.previewVisible) {
+        this._drawPreview(results.image, handsData);
+      }
 
       if (typeof this.callbacks.onGestureUpdate === 'function') {
-        this.callbacks.onGestureUpdate(this.state.gestureText);
+        const pedalState =
+          this.state.brake > 0.1 ? 'brake' : this.state.throttle > 0.1 ? 'gas' : 'neutral';
+        this.callbacks.onGestureUpdate(this.state.gestureText, pedalState);
       }
     }
 
@@ -284,11 +305,30 @@
       }
       const openRatio = (tipDistSum / FINGERTIP_INDICES.length) / palmSize;
 
+      // 관절(PIP vs TIP) 신전 판정: 손 기울어짐과 원근 왜곡에 강인한 손가락 펼침/접힘 감지
+      let extendedCount = 0;
+      let curledCount = 0;
+      for (let i = 0; i < FINGER_JOINTS.length; i += 1) {
+        const pip = landmarks[FINGER_JOINTS[i][0]];
+        const tip = landmarks[FINGER_JOINTS[i][1]];
+        const pipDist = Math.hypot(pip.x - wrist.x, pip.y - wrist.y);
+        const tipDist = Math.hypot(tip.x - wrist.x, tip.y - wrist.y);
+        if (tipDist > pipDist * 1.10) {
+          extendedCount += 1;
+        } else if (tipDist < pipDist * 1.04) {
+          curledCount += 1;
+        }
+      }
+
       let pose = 'NEUTRAL';
-      if (openRatio < this.config.GRIP_FIST_RATIO) {
+      if (extendedCount >= 3) {
+        pose = 'OPEN';
+      } else if (curledCount >= 3) {
         pose = 'FIST';
       } else if (openRatio > this.config.GRIP_OPEN_RATIO) {
         pose = 'OPEN';
+      } else if (openRatio < this.config.GRIP_FIST_RATIO) {
+        pose = 'FIST';
       }
 
       return {
@@ -297,6 +337,8 @@
         centerY,
         tiltDeg,
         openRatio,
+        extendedCount,
+        curledCount,
         pose
       };
     }
@@ -310,7 +352,10 @@
         this.oneHandAnchorX = clampedX;
         this.oneHandAnchorTilt = clampedTilt;
         this.oneHandCalibCount = 1;
-      } else if (this.oneHandCalibCount < 6) {
+      } else if (
+        this.oneHandCalibCount < 4 &&
+        Math.abs(clampedX - this.oneHandAnchorX) < 0.05
+      ) {
         this.oneHandAnchorX = this.oneHandAnchorX * 0.75 + clampedX * 0.25;
         this.oneHandAnchorTilt = this.oneHandAnchorTilt * 0.75 + clampedTilt * 0.25;
         this.oneHandCalibCount += 1;
@@ -347,18 +392,20 @@
 
       const isOpen = hand.pose === 'OPEN';
       const isFist = hand.pose === 'FIST';
-      const pedalAlpha = this.config.PEDAL_EMA_ALPHA || 0.14;
-      const brakeAlpha = this.config.BRAKE_EMA_ALPHA || 0.36;
+      const pedalAlpha = this.config.PEDAL_EMA_ALPHA || 0.16;
+      const brakeAlpha = this.config.BRAKE_EMA_ALPHA || 0.68;
 
-      // 손가락 쥐기/펼침 정도에 비례한 연속 목표 페달 값 계산 (손을 활짝 펴면 1.0 최대 제동)
+      // 손가락 쥐기/펼침 정도에 비례한 페달 계산 (손 펼침 시 즉시 강한 제동)
       const fistStrength = Math.max(
         0,
-        Math.min(1, (this.config.GRIP_FIST_RATIO - hand.openRatio) / 0.35 + 0.35)
+        Math.min(1, (this.config.GRIP_FIST_RATIO - hand.openRatio) / 0.30 + 0.45)
       );
-      const openStrength = Math.max(
-        0,
-        Math.min(1, (hand.openRatio - this.config.GRIP_OPEN_RATIO) / 0.24 + 0.58)
-      );
+      const openStrength = hand.extendedCount >= 4
+        ? 1.0
+        : Math.max(
+            0.82,
+            Math.min(1, (hand.openRatio - this.config.GRIP_OPEN_RATIO) / 0.20 + 0.82)
+          );
 
       let targetThrottle = 0;
       let targetBrake = 0;
@@ -366,8 +413,7 @@
       if (this.controlMode === 'motion_auto') {
         if (isOpen) {
           targetBrake = openStrength;
-          this.state.gestureText =
-            openStrength > 0.9 ? '한손 풀 브레이크 · 정차' : '한손 감속 · 정차 (손 펼침)';
+          this.state.gestureText = '한손 브레이크 · 정차 (손 펼침)';
         } else {
           targetThrottle = 0.85;
           this.state.gestureText = '한손 자동 서행 (좌우 이동=조향)';
@@ -375,8 +421,7 @@
       } else {
         if (isOpen) {
           targetBrake = openStrength;
-          this.state.gestureText =
-            openStrength > 0.9 ? '한손 풀 브레이크 · 정차' : '한손 감속 · 정차 (손 펼침)';
+          this.state.gestureText = '한손 브레이크 · 정차 (손 펼침)';
         } else if (isFist) {
           targetThrottle = fistStrength;
           this.state.gestureText = '한손 부드러운 가속 (주먹 쥐기)';
@@ -385,9 +430,13 @@
         }
       }
 
-      const tAlpha = targetBrake > 0 ? Math.max(pedalAlpha, brakeAlpha) : pedalAlpha;
-      this.state.throttle += (targetThrottle - this.state.throttle) * tAlpha;
-      this.state.brake += (targetBrake - this.state.brake) * brakeAlpha;
+      if (targetBrake > 0) {
+        this.state.throttle = 0;
+        this.state.brake += (targetBrake - this.state.brake) * brakeAlpha;
+      } else {
+        this.state.throttle += (targetThrottle - this.state.throttle) * pedalAlpha;
+        this.state.brake += (0 - this.state.brake) * brakeAlpha;
+      }
       if (this.state.throttle < 0.01) this.state.throttle = 0;
       if (this.state.brake < 0.01) this.state.brake = 0;
     }
@@ -411,41 +460,51 @@
 
       // EMA 지수이동평균으로 떨림 제거
       const alpha = this.config.EMA_ALPHA;
-      const pedalAlpha = this.config.PEDAL_EMA_ALPHA || 0.14;
-      const brakeAlpha = this.config.BRAKE_EMA_ALPHA || 0.36;
+      const pedalAlpha = this.config.PEDAL_EMA_ALPHA || 0.16;
+      const brakeAlpha = this.config.BRAKE_EMA_ALPHA || 0.68;
       this.state.steer = this.state.steer + (targetSteer - this.state.steer) * alpha;
       this.state.steerDeg = this.state.steerDeg + (targetSteerDeg - this.state.steerDeg) * alpha;
       this.state.lastValidTime = performance.now();
 
       const bothOpen = leftHand.pose === 'OPEN' && rightHand.pose === 'OPEN';
-      const anyFist = leftHand.pose === 'FIST' || rightHand.pose === 'FIST';
+      const oneOpenNotFist =
+        (leftHand.pose === 'OPEN' && rightHand.pose !== 'FIST') ||
+        (rightHand.pose === 'OPEN' && leftHand.pose !== 'FIST');
+      const combinedOpen =
+        leftHand.extendedCount + rightHand.extendedCount >= 5 &&
+        leftHand.pose !== 'FIST' &&
+        rightHand.pose !== 'FIST';
+
+      const shouldBrake = bothOpen || oneOpenNotFist || combinedOpen;
+      const anyFist = !shouldBrake && (leftHand.pose === 'FIST' || rightHand.pose === 'FIST');
+
       const avgOpenRatio = (leftHand.openRatio + rightHand.openRatio) * 0.5;
       const fistStrength = Math.max(
         0,
-        Math.min(1, (this.config.GRIP_FIST_RATIO - avgOpenRatio) / 0.35 + 0.4)
+        Math.min(1, (this.config.GRIP_FIST_RATIO - avgOpenRatio) / 0.30 + 0.45)
       );
-      const openStrength = Math.max(
-        0,
-        Math.min(1, (avgOpenRatio - this.config.GRIP_OPEN_RATIO) / 0.24 + 0.58)
-      );
+      const openStrength = bothOpen
+        ? 1.0
+        : Math.max(
+            0.85,
+            Math.min(1, (avgOpenRatio - this.config.GRIP_OPEN_RATIO) / 0.20 + 0.85)
+          );
 
       let targetThrottle = 0;
       let targetBrake = 0;
 
       if (this.controlMode === 'motion_auto') {
-        if (bothOpen) {
+        if (shouldBrake) {
           targetBrake = openStrength;
-          this.state.gestureText =
-            openStrength > 0.9 ? '양손 풀 브레이크 · 정차' : '양손 감속 · 정차 (양손 펼침)';
+          this.state.gestureText = '양손 브레이크 · 정차 (손 펼침)';
         } else {
           targetThrottle = 0.85;
           this.state.gestureText = '양손 자동 서행 주행 중';
         }
       } else {
-        if (bothOpen) {
+        if (shouldBrake) {
           targetBrake = openStrength;
-          this.state.gestureText =
-            openStrength > 0.9 ? '양손 풀 브레이크 · 정차' : '양손 감속 · 정차 (양손 펼침)';
+          this.state.gestureText = '양손 브레이크 · 정차 (손 펼침)';
         } else if (anyFist) {
           targetThrottle = fistStrength;
           this.state.gestureText = '양손 부드러운 가속 (핸들 쥐기)';
@@ -454,9 +513,13 @@
         }
       }
 
-      const tAlpha = targetBrake > 0 ? Math.max(pedalAlpha, brakeAlpha) : pedalAlpha;
-      this.state.throttle += (targetThrottle - this.state.throttle) * tAlpha;
-      this.state.brake += (targetBrake - this.state.brake) * brakeAlpha;
+      if (targetBrake > 0) {
+        this.state.throttle = 0;
+        this.state.brake += (targetBrake - this.state.brake) * brakeAlpha;
+      } else {
+        this.state.throttle += (targetThrottle - this.state.throttle) * pedalAlpha;
+        this.state.brake += (0 - this.state.brake) * brakeAlpha;
+      }
       if (this.state.throttle < 0.01) this.state.throttle = 0;
       if (this.state.brake < 0.01) this.state.brake = 0;
     }

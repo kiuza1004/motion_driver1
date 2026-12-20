@@ -90,7 +90,8 @@ body {
   pointer-events: auto;
 }
 
-.hud-version-tag {
+.hud-version-tag,
+.hud-fps-tag {
   padding: 5px 10px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.85);
@@ -100,6 +101,11 @@ body {
   font-weight: 800;
   letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
+}
+
+.hud-fps-tag {
+  border-color: rgba(34, 197, 94, 0.45);
+  color: #86efac;
 }
 
 .icon-btn {
@@ -369,6 +375,17 @@ body {
   border-radius: 14px;
   overflow: hidden;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.webcam-panel.braking {
+  border-color: #f43f5e;
+  box-shadow: 0 0 18px rgba(244, 63, 94, 0.55);
+}
+
+.webcam-panel.accelerating {
+  border-color: #22c55e;
+  box-shadow: 0 0 14px rgba(34, 197, 94, 0.45);
 }
 
 .webcam-header {
@@ -887,6 +904,11 @@ body {
 
   .hud-version-tag {
     display: none;
+  }
+
+  .hud-fps-tag {
+    padding: 3px 7px;
+    font-size: 10px;
   }
 
   .icon-btn {

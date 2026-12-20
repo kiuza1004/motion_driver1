@@ -28,6 +28,7 @@
       hudDistance: document.getElementById('hud-distance'),
       hudLives: document.getElementById('hud-lives'),
       hudBest: document.getElementById('hud-best'),
+      hudFpsTag: document.getElementById('hud-fps-tag'),
       hudVersionTag: document.getElementById('hud-version-tag'),
       startVersionBadge: document.getElementById('start-version-badge'),
       mobileModeBadge: document.getElementById('mobile-mode-badge'),
@@ -56,6 +57,7 @@
       handModeSelect: document.getElementById('select-hand-mode'),
       accelModeGroup: document.getElementById('accel-mode-group'),
       accelModeSelect: document.getElementById('select-accel-mode'),
+      qualityModeSelect: document.getElementById('select-quality-mode'),
       guideSteer: document.getElementById('guide-steer'),
       guidePedal: document.getElementById('guide-pedal'),
       sensitivityRange: document.getElementById('range-sensitivity'),
@@ -96,7 +98,7 @@
     let camVisible = true;
 
     // 버전 표시 및 모바일 기본 세팅 동기화
-    const appVer = global.GAME_CONFIG.APP_VERSION || 'v1.7.0';
+    const appVer = global.GAME_CONFIG.APP_VERSION || 'v1.9.0';
     const buildLabel = global.GAME_CONFIG.BUILD_LABEL || '';
     if (dom.hudVersionTag) dom.hudVersionTag.textContent = appVer;
     if (dom.startVersionBadge) dom.startVersionBadge.textContent = appVer;
@@ -107,6 +109,7 @@
       if (dom.guideDetails) dom.guideDetails.open = false;
       // 모바일에서는 거치대 없이 바로 쾌적하게 즐길 수 있도록 터치 모드를 기본값으로 선택
       dom.handModeSelect.value = 'touch';
+      if (dom.qualityModeSelect) dom.qualityModeSelect.value = 'fast';
     }
 
     // 시작 화면 첫 상호작용 시 메뉴 BGM 자동 시작 (브라우저 자동재생 정책 대응)
@@ -263,29 +266,49 @@
       }
     }
 
-    // 외부 3D 모델 및 텍스처 로딩 후 배경 3D 씬 초기화
-    const assetPromise = global.AssetManager
-      ? global.AssetManager.loadAll((loaded, total) => {
-          const pct = Math.round((loaded / Math.max(1, total)) * 100);
-          dom.assetLoadingText.textContent = `3D 디자인 에셋 불러오는 중... (${loaded}/${total})`;
-          dom.assetLoadingPct.textContent = `${pct}%`;
-          dom.assetProgressFill.style.width = `${pct}%`;
-        })
-      : Promise.resolve();
+    function resolveQualityProfile() {
+      const sel = dom.qualityModeSelect ? dom.qualityModeSelect.value : 'auto';
+      if (sel === 'fast' || sel === 'high') return sel;
+      return isMobile ? 'fast' : 'high';
+    }
 
-    assetPromise.then(() => {
-      dom.assetLoadingBox.classList.add('hidden');
-      dom.btnStart.disabled = false;
-      dom.btnStart.textContent = '드라이브 시작';
-      initCourseEngine(dom.courseModeSelect.value);
-    });
+    function loadAssetsAndPreview(forceRebuild) {
+      const q = resolveQualityProfile();
+      if (!global.AssetManager) return Promise.resolve();
 
-    // 코스 변경 시 배경 미리보기 즉시 전환
+      dom.btnStart.disabled = true;
+      dom.btnStart.textContent = '3D 에셋 로딩 중...';
+      dom.assetLoadingBox.classList.remove('hidden');
+
+      return global.AssetManager.loadAll((loaded, total) => {
+        const pct = Math.round((loaded / Math.max(1, total)) * 100);
+        dom.assetLoadingText.textContent = `3D 디자인 에셋 불러오는 중... (${loaded}/${total})`;
+        dom.assetLoadingPct.textContent = `${pct}%`;
+        dom.assetProgressFill.style.width = `${pct}%`;
+      }, q).then(() => {
+        dom.assetLoadingBox.classList.add('hidden');
+        dom.btnStart.disabled = false;
+        dom.btnStart.textContent = '드라이브 시작';
+        if (forceRebuild) activeCourse = null;
+        initCourseEngine(dom.courseModeSelect.value);
+      });
+    }
+
+    loadAssetsAndPreview(false);
+
+    // 코스/품질 변경 시 배경 미리보기 즉시 전환
     dom.courseModeSelect.addEventListener('change', () => {
       showCameraError('');
       if (global.AssetManager && !global.AssetManager.isLoaded) return;
       initCourseEngine(dom.courseModeSelect.value);
     });
+
+    if (dom.qualityModeSelect) {
+      dom.qualityModeSelect.addEventListener('change', () => {
+        showCameraError('');
+        loadAssetsAndPreview(true);
+      });
+    }
 
     // 모션캡쳐 컨트롤러 초기화
     const motion = new global.MotionController(dom.webcamVideo, dom.motionCanvas, {
@@ -293,8 +316,10 @@
         dom.statusDot.className = `status-dot ${level}`;
         dom.statusText.textContent = text;
       },
-      onGestureUpdate: (text) => {
+      onGestureUpdate: (text, pedalState) => {
         dom.gestureLabel.textContent = text;
+        dom.webcamPanel.classList.toggle('braking', pedalState === 'brake');
+        dom.webcamPanel.classList.toggle('accelerating', pedalState === 'gas');
       }
     });
 
@@ -562,6 +587,7 @@
       camVisible = !camVisible;
       dom.webcamPanel.classList.toggle('hidden', !camVisible);
       dom.btnToggleCam.classList.toggle('off', !camVisible);
+      motion.setPreviewVisible(camVisible);
     });
 
     dom.btnBgm.addEventListener('click', () => {
@@ -661,7 +687,9 @@
         try {
           await motion.start();
           camVisible = true;
+          motion.setPreviewVisible(true);
           dom.webcamPanel.classList.remove('hidden');
+          dom.webcamPanel.classList.remove('braking', 'accelerating');
           dom.btnToggleCam.classList.remove('hidden');
           dom.btnToggleCam.classList.remove('off');
         } catch (err) {
@@ -709,11 +737,23 @@
       sound.startBgm(courseType);
     });
 
-    // 메인 60fps 렌더링 루프
+    // 메인 60fps 렌더링 루프 & 실시간 FPS 계측
     let lastTime = performance.now();
+    let fpsFrames = 0;
+    let fpsLastReport = lastTime;
     function mainLoop(now) {
       const dt = (now - lastTime) / 1000;
       lastTime = now;
+
+      fpsFrames += 1;
+      if (now - fpsLastReport >= 500) {
+        const fps = Math.round((fpsFrames * 1000) / (now - fpsLastReport));
+        if (dom.hudFpsTag) {
+          dom.hudFpsTag.textContent = `${fps} FPS`;
+        }
+        fpsFrames = 0;
+        fpsLastReport = now;
+      }
 
       if (game) {
         const input = getCombinedInput(Math.min(dt, 0.05));
