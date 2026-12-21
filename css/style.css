@@ -339,6 +339,18 @@ body {
   color: #fff1f2;
 }
 
+.pedal.active-lka {
+  background: rgba(14, 165, 233, 0.35);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.6);
+}
+
+.pedal.active-turn {
+  background: rgba(168, 85, 247, 0.45);
+  color: #e9d5ff;
+  border: 1px solid rgba(192, 132, 252, 0.75);
+}
+
 .wheel-hud {
   background: var(--panel-bg);
   border: 1px solid var(--panel-border);

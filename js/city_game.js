@@ -72,6 +72,10 @@
       this.smoothBrake = 0;
       this.smoothReverse = 0;
       this.currentWheelAngle = 0;
+      this.lkaMode = this.lkaEnabled ? 'idle' : 'off';
+      this.entryLaneContext = null;
+      this.turnAssist = null;
+      this.turnOverrideHoldTimer = 0;
       this.score = 0;
       this.distance = 0;
       this.lives = this.cfg.INITIAL_LIVES;
@@ -87,6 +91,13 @@
       this.stoppedIntersections = new Set();
       this.violatedIntersections = new Set();
       this.enteredSignalMap = new Map();
+
+      // ADAS 주행 보조 (차선 이탈 방지 & 동일 차선 회전 보조)
+      this.lkaEnabled = true;
+      this.lkaMode = 'idle'; // 'off' | 'idle' | 'lka' | 'turn'
+      this.entryLaneContext = null;
+      this.turnAssist = null;
+      this.turnOverrideHoldTimer = 0;
 
       this._initGridCoords();
       this._initThree();
@@ -1050,6 +1061,10 @@
       this.smoothBrake = 0;
       this.smoothReverse = 0;
       this.currentWheelAngle = 0;
+      this.lkaMode = this.lkaEnabled ? 'idle' : 'off';
+      this.entryLaneContext = null;
+      this.turnAssist = null;
+      this.turnOverrideHoldTimer = 0;
 
       this.playerCar.visible = true;
       this.playerCar.position.set(this.carX, 0, this.carZ);
@@ -1126,6 +1141,18 @@
     setPaused(paused) {
       if (this.state !== 'PLAYING' && this.state !== 'PAUSED') return;
       this.state = paused ? 'PAUSED' : 'PLAYING';
+    }
+
+    setLkaEnabled(enabled) {
+      this.lkaEnabled = Boolean(enabled);
+      if (!this.lkaEnabled) {
+        this.turnAssist = null;
+        this.entryLaneContext = null;
+        this.turnOverrideHoldTimer = 0;
+        this.lkaMode = 'off';
+      } else if (this.lkaMode === 'off') {
+        this.lkaMode = 'idle';
+      }
     }
 
     returnToMenu() {
@@ -1206,10 +1233,21 @@
       } else if (isThrottling) {
         const targetMax = input.autoAccel ? this.cfg.AUTO_CRUISE_SPEED : this.cfg.MAX_SPEED;
         if (this.speed < targetMax) {
-          // 0~12 km/h 출발 구간 급발진 방지(Soft-Launch) + 최고 속도 부근 점진 감쇠
-          const launchEase = 0.45 + 0.55 * Math.min(1, Math.max(0, this.speed) / 3.5);
+          // 계기판 30 km/h 까지는 경쾌하게 출발하고, 30 km/h 이후에는 기존 부드러운 가속 곡선 유지
+          const speedKmh = Math.max(0, this.speed) * 3.6;
+          const launchLimitKmh = this.cfg.LAUNCH_SPEED_KMH || 30;
+          const launchAccel = this.cfg.LAUNCH_ACCEL_RATE || this.cfg.ACCEL_RATE;
+          let effectiveAccelRate = this.cfg.ACCEL_RATE;
+          if (speedKmh < launchLimitKmh) {
+            const blendStartKmh = Math.max(0, launchLimitKmh - 6);
+            const blend = speedKmh <= blendStartKmh
+              ? 0
+              : (speedKmh - blendStartKmh) / (launchLimitKmh - blendStartKmh);
+            effectiveAccelRate = launchAccel * (1 - blend) + this.cfg.ACCEL_RATE * blend;
+          }
+          const launchEase = 0.78 + 0.22 * Math.min(1, Math.max(0, this.speed) / 1.5);
           const topEase = Math.min(1, Math.max(0.12, (targetMax - this.speed) / 3.5));
-          targetAccel = this.cfg.ACCEL_RATE * this.smoothThrottle * launchEase * topEase;
+          targetAccel = effectiveAccelRate * this.smoothThrottle * launchEase * topEase;
         } else if (this.speed > targetMax) {
           targetAccel = -this.cfg.COAST_DRAG;
         }
@@ -1243,14 +1281,22 @@
 
       this.speed = Math.max(this.cfg.REVERSE_MAX_SPEED, Math.min(this.cfg.MAX_SPEED, this.speed));
 
-      // 2. 미세 조향 비선형 곡선 + Bicycle 모델 회전
+      // 2. 미세 조향 비선형 곡선 + 차선 이탈 방지(LKA) / 동일 차선 회전 보조 + Bicycle 모델 회전
       const rawSteer = Math.max(-1, Math.min(1, input.steer || 0));
       const shapedSteer = Math.sign(rawSteer) * Math.pow(Math.abs(rawSteer), this.cfg.STEER_CURVE_POWER);
 
       // 고속일수록 최대 조향각을 살짝 줄여 직진 안정성 확보, 저속에서는 풀락 90도 회전
       const speedNorm = Math.min(1, Math.abs(this.speed) / this.cfg.MAX_SPEED);
       const maxAngle = this.cfg.MAX_WHEEL_ANGLE_RAD * (1 - speedNorm * 0.32);
-      const targetWheelAngle = shapedSteer * maxAngle;
+      const manualWheelAngle = shapedSteer * maxAngle;
+      const targetWheelAngle = this._computeAdasWheelAngle(
+        rawSteer,
+        manualWheelAngle,
+        maxAngle,
+        isReversing,
+        Boolean(input.isDigitalSteer),
+        clampedDt
+      );
 
       this.currentWheelAngle +=
         (targetWheelAngle - this.currentWheelAngle) * Math.min(1, this.cfg.STEER_RESPONSE_SPEED * clampedDt);
@@ -1312,6 +1358,328 @@
         this._renderMinimap();
       }
       this._emitHud(input.steerDeg, isThrottling ? 1 : 0, isBraking ? 1 : 0);
+    }
+
+    _computePurePursuitWheelAngle(tx, tz, maxClampRad) {
+      const vx = tx - this.carX;
+      const vz = tz - this.carZ;
+      const dist = Math.hypot(vx, vz);
+      if (dist < 0.25) return 0;
+
+      const targetYaw = Math.atan2(-vx, -vz);
+      const yawDelta = normalizeAngle(targetYaw - this.carYaw);
+      const wheelAngle = -Math.atan2(2 * this.cfg.WHEELBASE * Math.sin(yawDelta), dist);
+      return Math.max(-maxClampRad, Math.min(maxClampRad, wheelAngle));
+    }
+
+    _detectStraightRoadState() {
+      const halfRoad = this.cfg.ROAD_WIDTH / 2;
+      const nearIx = this._nearestIndex(this.carX);
+      const nearIz = this._nearestIndex(this.carZ);
+      const nearX = this.gridCoords[nearIx];
+      const nearZ = this.gridCoords[nearIz];
+
+      const insideInterBox =
+        Math.abs(this.carX - nearX) <= halfRoad + 1.0 &&
+        Math.abs(this.carZ - nearZ) <= halfRoad + 1.0;
+      if (insideInterBox) return null;
+
+      const fwdX = -Math.sin(this.carYaw);
+      const fwdZ = -Math.cos(this.carYaw);
+      const dirIdx = this._getDominantDirectionIndex(fwdX, fwdZ);
+      const dir = DIRECTIONS[dirIdx];
+      if (Math.abs(normalizeAngle(this.carYaw - dir.yaw)) > 0.42) return null;
+
+      const lateralOffsetCenter = dir.axis === 'NS' ? this.carX - nearX : this.carZ - nearZ;
+      if (Math.abs(lateralOffsetCenter) > halfRoad) return null;
+
+      const rx = -dir.dz;
+      const rz = dir.dx;
+      const signedLat = dir.axis === 'NS'
+        ? (this.carX - nearX) * rx
+        : (this.carZ - nearZ) * rz;
+
+      const roadBaseX = dir.axis === 'NS' ? nearX : this.carX;
+      const roadBaseZ = dir.axis === 'EW' ? nearZ : this.carZ;
+      return { dirIdx, dir, rx, rz, signedLat, roadBaseX, roadBaseZ };
+    }
+
+    _findNextIntersectionAhead(dir) {
+      const halfRoad = this.cfg.ROAD_WIDTH / 2;
+      let best = null;
+      let bestForward = Infinity;
+
+      for (let i = 0; i < this.intersections.length; i += 1) {
+        const inter = this.intersections[i];
+        const toX = inter.x - this.carX;
+        const toZ = inter.z - this.carZ;
+        const fwd = toX * dir.dx + toZ * dir.dz;
+        const lat = Math.abs(toX * (-dir.dz) + toZ * dir.dx);
+        if (lat <= halfRoad && fwd >= -4 && fwd <= 42 && fwd < bestForward) {
+          bestForward = fwd;
+          best = inter;
+        }
+      }
+      return best;
+    }
+
+    _buildTurnAssistSpec(inter, approachDirIdx, type, laneOffset) {
+      const exitDirIdx = type === 'LEFT'
+        ? (approachDirIdx + 3) % 4
+        : (approachDirIdx + 1) % 4;
+      const exitDir = DIRECTIONS[exitDirIdx];
+      const nextIx = inter.ix + exitDir.dx;
+      const nextIz = inter.iz + exitDir.dz;
+      if (
+        nextIx < 0 ||
+        nextIx >= this.cfg.GRID_COUNT ||
+        nextIz < 0 ||
+        nextIz >= this.cfg.GRID_COUNT
+      ) {
+        return null;
+      }
+
+      const appDir = DIRECTIONS[approachDirIdx];
+      const halfRoad = this.cfg.ROAD_WIDTH / 2;
+      const rxIn = -appDir.dz;
+      const rzIn = appDir.dx;
+      const rxOut = -exitDir.dz;
+      const rzOut = exitDir.dx;
+
+      // 좌회전은 교차로 중심을 지나는 완만한 아크, 우회전은 모서리 경계석을 피해 바깥 반경 확보
+      const tangentDist = type === 'LEFT'
+        ? Math.max(8.5, halfRoad - 1.2)
+        : Math.max(halfRoad + 2.2, laneOffset + 5.2);
+
+      const startX = inter.x - appDir.dx * tangentDist + rxIn * laneOffset;
+      const startZ = inter.z - appDir.dz * tangentDist + rzIn * laneOffset;
+      const endX = inter.x + exitDir.dx * tangentDist + rxOut * laneOffset;
+      const endZ = inter.z + exitDir.dz * tangentDist + rzOut * laneOffset;
+      const centerX = inter.x - appDir.dx * tangentDist + exitDir.dx * tangentDist;
+      const centerZ = inter.z - appDir.dz * tangentDist + exitDir.dz * tangentDist;
+      const radius = Math.hypot(startX - centerX, startZ - centerZ);
+      if (radius < 1.0) return null;
+
+      return {
+        inter,
+        type,
+        approachDirIdx,
+        exitDirIdx,
+        appDir,
+        exitDir,
+        laneOffset,
+        startX,
+        startZ,
+        endX,
+        endZ,
+        centerX,
+        centerZ,
+        radius,
+        u0x: (startX - centerX) / radius,
+        u0z: (startZ - centerZ) / radius,
+        u1x: (endX - centerX) / radius,
+        u1z: (endZ - centerZ) / radius,
+        active: true,
+        overridden: false
+      };
+    }
+
+    _evalTurnAssistPursuit(spec, maxClampRad) {
+      const appDir = spec.appDir;
+      const exitDir = spec.exitDir;
+      const toCarFromStart =
+        (this.carX - spec.startX) * appDir.dx + (this.carZ - spec.startZ) * appDir.dz;
+      const toCarFromEnd =
+        (this.carX - spec.endX) * exitDir.dx + (this.carZ - spec.endZ) * exitDir.dz;
+
+      const lookahead = Math.max(5.2, Math.min(9.2, 5.0 + Math.abs(this.speed) * 0.28));
+      const arcTotalLen = (Math.PI * 0.5) * spec.radius;
+      let tx;
+      let tz;
+
+      if (toCarFromStart < 0) {
+        const distToArcStart = -toCarFromStart;
+        if (lookahead <= distToArcStart) {
+          const step = toCarFromStart + lookahead;
+          tx = spec.startX + appDir.dx * step;
+          tz = spec.startZ + appDir.dz * step;
+        } else {
+          const arcAdvance = lookahead - distToArcStart;
+          if (arcAdvance <= arcTotalLen) {
+            const th = arcAdvance / spec.radius;
+            tx = spec.centerX + (spec.u0x * Math.cos(th) + spec.u1x * Math.sin(th)) * spec.radius;
+            tz = spec.centerZ + (spec.u0z * Math.cos(th) + spec.u1z * Math.sin(th)) * spec.radius;
+          } else {
+            const exitAdvance = arcAdvance - arcTotalLen;
+            tx = spec.endX + exitDir.dx * exitAdvance;
+            tz = spec.endZ + exitDir.dz * exitAdvance;
+          }
+        }
+      } else if (toCarFromEnd < 0) {
+        const vx = this.carX - spec.centerX;
+        const vz = this.carZ - spec.centerZ;
+        const a0 = vx * spec.u0x + vz * spec.u0z;
+        const a1 = vx * spec.u1x + vz * spec.u1z;
+        const thetaCar = Math.max(0, Math.min(Math.PI * 0.5, Math.atan2(a1, a0)));
+        const targetArcLen = thetaCar * spec.radius + lookahead;
+
+        if (targetArcLen <= arcTotalLen) {
+          const th = targetArcLen / spec.radius;
+          tx = spec.centerX + (spec.u0x * Math.cos(th) + spec.u1x * Math.sin(th)) * spec.radius;
+          tz = spec.centerZ + (spec.u0z * Math.cos(th) + spec.u1z * Math.sin(th)) * spec.radius;
+        } else {
+          const exitAdvance = targetArcLen - arcTotalLen;
+          tx = spec.endX + exitDir.dx * exitAdvance;
+          tz = spec.endZ + exitDir.dz * exitAdvance;
+        }
+      } else {
+        const step = toCarFromEnd + lookahead;
+        tx = spec.endX + exitDir.dx * step;
+        tz = spec.endZ + exitDir.dz * step;
+      }
+
+      const pursuitWheel = this._computePurePursuitWheelAngle(tx, tz, maxClampRad);
+      const rxOut = -exitDir.dz;
+      const rzOut = exitDir.dx;
+      const exitLatErr =
+        (this.carX - spec.endX) * rxOut + (this.carZ - spec.endZ) * rzOut;
+      const yawErr = Math.abs(normalizeAngle(this.carYaw - exitDir.yaw));
+      const done = toCarFromEnd > 2.6 && yawErr < 0.14 && Math.abs(exitLatErr) < 1.1;
+
+      return { pursuitWheel, done };
+    }
+
+    _computeAdasWheelAngle(rawSteer, manualWheelAngle, maxAngle, isReversing, isDigitalSteer, dt) {
+      if (!this.lkaEnabled || isReversing) {
+        this.turnAssist = null;
+        this.turnOverrideHoldTimer = 0;
+        this.lkaMode = this.lkaEnabled ? 'idle' : 'off';
+        return manualWheelAngle;
+      }
+
+      const halfRoad = this.cfg.ROAD_WIDTH / 2;
+      const lane1 = this.cfg.LANE_WIDTH * 0.5;
+      const lane2 = this.cfg.LANE_WIDTH * 1.46;
+
+      // 1. 직선 구간 상태 감지 및 전방 사거리 진입 차선(1차선/2차선) 기록
+      const roadState = this._detectStraightRoadState();
+      if (roadState && roadState.signedLat >= -1.2 && (!this.turnAssist || !this.turnAssist.active)) {
+        const targetOffset = roadState.signedLat < this.cfg.LANE_WIDTH ? lane1 : lane2;
+        const aheadInter = this._findNextIntersectionAhead(roadState.dir);
+        if (aheadInter) {
+          this.entryLaneContext = {
+            inter: aheadInter,
+            approachDirIdx: roadState.dirIdx,
+            laneOffset: targetOffset
+          };
+        }
+      }
+
+      // 멀리 벗어난 진입 컨텍스트 및 회전 보조 정리
+      if (this.entryLaneContext) {
+        const interDist = Math.hypot(
+          this.entryLaneContext.inter.x - this.carX,
+          this.entryLaneContext.inter.z - this.carZ
+        );
+        if (interDist > halfRoad + 28) {
+          this.entryLaneContext = null;
+        }
+      }
+      if (this.turnAssist) {
+        const assistDist = Math.hypot(
+          this.turnAssist.inter.x - this.carX,
+          this.turnAssist.inter.z - this.carZ
+        );
+        if (assistDist > halfRoad + 24) {
+          this.turnAssist = null;
+          this.turnOverrideHoldTimer = 0;
+        }
+      }
+
+      // 2. 사거리 좌/우회전 의도 감지 및 동일 차선 진입 보조
+      const intentThresh = this.cfg.TURN_INTENT_THRESHOLD || 0.22;
+      const analogOverrideThresh = this.cfg.TURN_OVERRIDE_THRESHOLD || 0.86;
+      const isExcessiveManualSteer = isDigitalSteer
+        ? Math.abs(rawSteer) >= 0.94
+        : Math.abs(rawSteer) >= analogOverrideThresh;
+
+      if (isExcessiveManualSteer) {
+        this.turnOverrideHoldTimer += dt;
+      } else {
+        this.turnOverrideHoldTimer = 0;
+      }
+      const overrideTriggered = isDigitalSteer
+        ? this.turnOverrideHoldTimer >= 0.28
+        : isExcessiveManualSteer;
+
+      if (!this.turnAssist && this.entryLaneContext && this.speed > 0.45 && Math.abs(rawSteer) >= intentThresh) {
+        const ctx = this.entryLaneContext;
+        const appDir = DIRECTIONS[ctx.approachDirIdx];
+        const fwdToInter = (ctx.inter.x - this.carX) * appDir.dx + (ctx.inter.z - this.carZ) * appDir.dz;
+        const interDist = Math.hypot(ctx.inter.x - this.carX, ctx.inter.z - this.carZ);
+
+        if (fwdToInter >= -halfRoad && fwdToInter <= halfRoad + 6.0 && interDist <= halfRoad + 12) {
+          const turnType = rawSteer < 0 ? 'LEFT' : 'RIGHT';
+          const spec = this._buildTurnAssistSpec(ctx.inter, ctx.approachDirIdx, turnType, ctx.laneOffset);
+          if (spec) {
+            if (overrideTriggered) {
+              spec.active = false;
+              spec.overridden = true;
+            }
+            this.turnAssist = spec;
+          }
+        }
+      }
+
+      if (this.turnAssist) {
+        if (this.turnAssist.overridden) {
+          this.lkaMode = 'idle';
+          return manualWheelAngle;
+        }
+
+        const turnSign = this.turnAssist.type === 'RIGHT' ? 1 : -1;
+        const oppositeSteer = rawSteer * turnSign < -0.32;
+        if (overrideTriggered || oppositeSteer) {
+          // 운전자가 핸들을 과도하게 꺾거나 반대 방향으로 돌리면 즉시 운전자 수동 조작에 위임
+          this.turnAssist.active = false;
+          this.turnAssist.overridden = true;
+          this.lkaMode = 'idle';
+          return manualWheelAngle;
+        }
+
+        if (this.turnAssist.active && this.speed > 0.4) {
+          const { pursuitWheel, done } = this._evalTurnAssistPursuit(this.turnAssist, maxAngle);
+          this.lkaMode = 'turn';
+          const manualBlend = rawSteer * turnSign >= 0.12 ? 0.22 : 0.08;
+          const blendedWheel = manualWheelAngle * manualBlend + pursuitWheel * (1 - manualBlend);
+          if (done) {
+            this.turnAssist = null;
+            this.entryLaneContext = null;
+            this.turnOverrideHoldTimer = 0;
+          }
+          return blendedWheel;
+        }
+      }
+
+      // 3. 직선 주행 차선 이탈 방지 (LKA): 운전자가 핸들을 의도적으로 돌리지 않으면 현재 차선 유지
+      const lkaSteerThresh = this.cfg.LKA_STEER_THRESHOLD || 0.16;
+      if (
+        roadState &&
+        roadState.signedLat >= -2.2 &&
+        this.speed > 1.2 &&
+        Math.abs(rawSteer) < lkaSteerThresh
+      ) {
+        const targetLat = roadState.signedLat < this.cfg.LANE_WIDTH ? lane1 : lane2;
+        const lookahead = Math.max(7.5, Math.min(16.0, 7.0 + Math.abs(this.speed) * 0.55));
+        const tx = roadState.roadBaseX + roadState.rx * targetLat + roadState.dir.dx * lookahead;
+        const tz = roadState.roadBaseZ + roadState.rz * targetLat + roadState.dir.dz * lookahead;
+        const lkaWheel = this._computePurePursuitWheelAngle(tx, tz, Math.min(0.36, maxAngle));
+        this.lkaMode = 'lka';
+        return manualWheelAngle * 0.08 + lkaWheel * 0.92;
+      }
+
+      this.lkaMode = 'idle';
+      return manualWheelAngle;
     }
 
     _evalAxisPhase(localTime, pattern) {
@@ -1915,6 +2283,7 @@
         steerDeg,
         throttle,
         brake,
+        lkaMode: this.lkaMode,
         cityNav: {
           icon: navIcon,
           text: navText,

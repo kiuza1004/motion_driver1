@@ -37,6 +37,7 @@
       hudSpeed: document.getElementById('hud-speed'),
       indGas: document.getElementById('ind-gas'),
       indBrake: document.getElementById('ind-brake'),
+      indLka: document.getElementById('ind-lka'),
       wheelSvg: document.getElementById('steering-wheel-svg'),
       hudSteerDeg: document.getElementById('hud-steer-deg'),
 
@@ -64,6 +65,7 @@
       sensitivityValue: document.getElementById('sensitivity-value'),
 
       btnStart: document.getElementById('btn-start'),
+      btnLka: document.getElementById('btn-lka'),
       btnToggleMap: document.getElementById('btn-toggle-map'),
       btnToggleCam: document.getElementById('btn-toggle-cam'),
       btnBgm: document.getElementById('btn-bgm'),
@@ -96,9 +98,10 @@
     let game = null;
     let mapVisible = true;
     let camVisible = true;
+    let lkaEnabled = true;
 
     // 버전 표시 및 모바일 기본 세팅 동기화
-    const appVer = global.GAME_CONFIG.APP_VERSION || 'v1.9.0';
+    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.0.0';
     const buildLabel = global.GAME_CONFIG.BUILD_LABEL || '';
     if (dom.hudVersionTag) dom.hudVersionTag.textContent = appVer;
     if (dom.startVersionBadge) dom.startVersionBadge.textContent = appVer;
@@ -184,6 +187,13 @@
 
           dom.indGas.classList.toggle('active-gas', data.throttle > 0.1);
           dom.indBrake.classList.toggle('active-brake', data.brake > 0.1);
+          if (dom.indLka) {
+            dom.indLka.classList.toggle('active-lka', data.lkaMode === 'lka');
+            dom.indLka.classList.toggle('active-turn', data.lkaMode === 'turn');
+            dom.indLka.textContent = data.lkaMode === 'off'
+              ? 'LKA OFF'
+              : (data.lkaMode === 'turn' ? '회전 보조' : 'LKA');
+          }
 
           dom.wheelSvg.style.transform = `rotate(${data.steerDeg.toFixed(1)}deg)`;
           dom.hudSteerDeg.textContent = `${Math.round(data.steerDeg)}°`;
@@ -259,6 +269,9 @@
           game = new global.DrivingGame(dom.gameContainer, dom.minimapCanvas, callbacks);
         }
         activeCourse = courseType;
+        if (typeof game.setLkaEnabled === 'function') {
+          game.setLkaEnabled(lkaEnabled);
+        }
         return true;
       } catch (err) {
         showCameraError(`3D 렌더링 초기화 실패: ${err.message}`);
@@ -533,7 +546,8 @@
           throttle: (keys.up || touchState.gas) ? 1 : 0,
           brake: (keys.down || touchState.brake) ? 1 : 0,
           reverse: keys.reverse || touchState.reverse,
-          autoAccel: false
+          autoAccel: false,
+          isDigitalSteer: true
         };
       }
 
@@ -544,7 +558,8 @@
           throttle: (keys.up || touchState.gas) ? 1 : 0,
           brake: (keys.down || touchState.brake) ? 1 : 0,
           reverse: keys.reverse || touchState.reverse,
-          autoAccel: false
+          autoAccel: false,
+          isDigitalSteer: kbActive
         };
       }
 
@@ -555,7 +570,8 @@
           throttle: keys.up ? 1 : 0,
           brake: keys.down ? 1 : 0,
           reverse: keys.reverse,
-          autoAccel: false
+          autoAccel: false,
+          isDigitalSteer: true
         };
       }
 
@@ -566,7 +582,8 @@
         throttle: mState.throttle,
         brake: mState.brake,
         reverse: false,
-        autoAccel: accelMode === 'motion_auto'
+        autoAccel: accelMode === 'motion_auto',
+        isDigitalSteer: false
       };
     }
 
@@ -589,6 +606,17 @@
       dom.btnToggleCam.classList.toggle('off', !camVisible);
       motion.setPreviewVisible(camVisible);
     });
+
+    if (dom.btnLka) {
+      dom.btnLka.addEventListener('click', () => {
+        lkaEnabled = !lkaEnabled;
+        dom.btnLka.classList.toggle('off', !lkaEnabled);
+        if (game && typeof game.setLkaEnabled === 'function') {
+          game.setLkaEnabled(lkaEnabled);
+        }
+        showToast(lkaEnabled ? '차선 이탈 방지 & 회전 보조 켜짐' : '차선 이탈 방지 꺼짐 (수동 조향)');
+      });
+    }
 
     dom.btnBgm.addEventListener('click', () => {
       sound.init();

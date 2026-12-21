@@ -149,6 +149,8 @@
       this.coinSpawnTimer = 1.4;
       this.restedZonesThisLap = new Set();
       this.wasInRestBay = false;
+      this.lkaEnabled = true;
+      this.lkaMode = 'idle';
 
       this.bestScore = this._loadBestScore();
 
@@ -1131,6 +1133,15 @@
       this.state = paused ? 'PAUSED' : 'PLAYING';
     }
 
+    setLkaEnabled(enabled) {
+      this.lkaEnabled = Boolean(enabled);
+      if (!this.lkaEnabled) {
+        this.lkaMode = 'off';
+      } else if (this.lkaMode === 'off') {
+        this.lkaMode = 'idle';
+      }
+    }
+
     returnToMenu() {
       this._clearDynamicEntities();
       this.state = 'MENU';
@@ -1197,8 +1208,19 @@
         const minEase = 0.82 + 0.18 * Math.min(1, Math.max(0, this.speed - effectiveMinSpeed) / 4);
         targetAccel = -this.cfg.BRAKE_RATE * this.smoothBrake * minEase;
       } else if (this.smoothThrottle > 0.05) {
+        const speedKmh = Math.max(0, this.speed) * this.cfg.SPEED_TO_KMH;
+        const launchLimitKmh = this.cfg.LAUNCH_SPEED_KMH || 30;
+        const launchAccel = this.cfg.LAUNCH_ACCEL_RATE || this.cfg.ACCEL_RATE;
+        let effectiveAccelRate = this.cfg.ACCEL_RATE;
+        if (speedKmh < launchLimitKmh) {
+          const blendStartKmh = Math.max(0, launchLimitKmh - 6);
+          const blend = speedKmh <= blendStartKmh
+            ? 0
+            : (speedKmh - blendStartKmh) / (launchLimitKmh - blendStartKmh);
+          effectiveAccelRate = launchAccel * (1 - blend) + this.cfg.ACCEL_RATE * blend;
+        }
         const topEase = Math.min(1, Math.max(0.15, (this.cfg.MAX_SPEED - this.speed) / 10));
-        targetAccel = this.cfg.ACCEL_RATE * this.smoothThrottle * topEase;
+        targetAccel = effectiveAccelRate * this.smoothThrottle * topEase;
       } else if (isInRestBay) {
         // 쉼터 내부에서는 자연스럽게 서행/정차
         targetAccel = this.speed > 0.1 ? -this.cfg.COAST_DECEL * 1.1 : 0;
@@ -1218,11 +1240,37 @@
 
       this.brakeLightMat.color.setHex(this.smoothBrake > 0.1 || this.speed < 0.5 ? 0xff1e42 : 0x7f1d1d);
 
-      // 2. 좌우 조향 + 실제 곡선 고속도로 원심력 드리프트
+      // 2. 좌우 조향 + 곡선 고속도로 원심력 드리프트 + 차선 이탈 방지(LKA)
       const { curv } = this._getCurvatureAndSlope(this.playerS);
       const speedFactor = 0.55 + (this.speed / this.cfg.MAX_SPEED) * 0.6;
       const centrifugalDrift = curv * this.speed * this.speed * 0.055;
-      this.playerX += (input.steer * this.cfg.LATERAL_SPEED * speedFactor - centrifugalDrift) * clampedDt;
+      const rawSteer = Math.max(-1, Math.min(1, input.steer || 0));
+
+      let lateralDeltaX = rawSteer * this.cfg.LATERAL_SPEED * speedFactor - centrifugalDrift;
+      let visualSteer = rawSteer;
+
+      if (!this.lkaEnabled) {
+        this.lkaMode = 'off';
+      } else if (Math.abs(rawSteer) < 0.15 && !isInRestBay && this.playerX <= 9.6) {
+        const lanes = this.cfg.LANE_CENTERS || [-7.8, -2.6, 2.6, 7.8];
+        let targetLaneX = lanes[0];
+        let bestLaneDist = Infinity;
+        for (let i = 0; i < lanes.length; i += 1) {
+          const d = Math.abs(this.playerX - lanes[i]);
+          if (d < bestLaneDist) {
+            bestLaneDist = d;
+            targetLaneX = lanes[i];
+          }
+        }
+        const laneErr = targetLaneX - this.playerX;
+        lateralDeltaX = Math.max(-6.5, Math.min(6.5, laneErr * 4.2));
+        visualSteer = Math.max(-0.22, Math.min(0.22, laneErr * 0.08));
+        this.lkaMode = 'lka';
+      } else {
+        this.lkaMode = 'idle';
+      }
+
+      this.playerX += lateralDeltaX * clampedDt;
 
       // 우측 주행 경계는 졸음쉼터/휴게소 주행 차로까지만 열어 시설물 관통 방지
       const leftLimit = -this.cfg.MAX_PLAYER_X;
@@ -1230,8 +1278,8 @@
       this.playerX = Math.max(leftLimit, Math.min(rightLimit, this.playerX));
 
       this.playerCar.position.set(this.playerX, 0, 0);
-      this.playerCar.rotation.y = -input.steer * 0.14;
-      this.playerCar.rotation.z = -input.steer * 0.07;
+      this.playerCar.rotation.y = -visualSteer * 0.14;
+      this.playerCar.rotation.z = -visualSteer * 0.07;
 
       // 3. 졸음쉼터 / 대형 휴게소 휴식·정비 보너스 체크
       if (isInRestBay && this.speed < 9.5 && !this.restedZonesThisLap.has(activeRestZone.id)) {
@@ -1549,6 +1597,7 @@
         steerDeg,
         throttle,
         brake,
+        lkaMode: this.lkaMode,
         highwayNav: this._getHighwayNavInfo()
       });
     }

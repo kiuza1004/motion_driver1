@@ -398,7 +398,7 @@
       // 손가락 쥐기/펼침 정도에 비례한 페달 계산 (손 펼침 시 즉시 강한 제동)
       const fistStrength = Math.max(
         0,
-        Math.min(1, (this.config.GRIP_FIST_RATIO - hand.openRatio) / 0.30 + 0.45)
+        Math.min(1, (this.config.GRIP_FIST_RATIO - hand.openRatio) / 0.28 + 0.65)
       );
       const openStrength = hand.extendedCount >= 4
         ? 1.0
@@ -481,7 +481,7 @@
       const avgOpenRatio = (leftHand.openRatio + rightHand.openRatio) * 0.5;
       const fistStrength = Math.max(
         0,
-        Math.min(1, (this.config.GRIP_FIST_RATIO - avgOpenRatio) / 0.30 + 0.45)
+        Math.min(1, (this.config.GRIP_FIST_RATIO - avgOpenRatio) / 0.28 + 0.68)
       );
       const openStrength = bothOpen
         ? 1.0
