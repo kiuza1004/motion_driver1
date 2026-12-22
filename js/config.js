@@ -9,8 +9,8 @@
    * 게임 물리, 모션캡쳐 보정, 도로 규격 상수 모음
    */
   const GAME_CONFIG = {
-    APP_VERSION: 'v2.6.1',
-    BUILD_LABEL: '유선형 3D 리무진 스컬프팅 · 360° 차고 쇼룸 · 주행 중심 신호',
+    APP_VERSION: 'v2.7.0',
+    BUILD_LABEL: '고품질 3D GLB 차종 8종 · 360° 차고 쇼룸 · 주행 중심 신호',
     IS_MOBILE: Boolean(isMobileDevice),
 
     // 고속도로 규격 및 물리 (4.8km 장거리 곡선·쉼터·휴게소 코스)

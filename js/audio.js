@@ -22,7 +22,8 @@
     roadster:  { type: 'sawtooth', baseFreq: 58, spanFreq: 118, baseGain: 0.016, spanGain: 0.025 },
     hyper:     { type: 'sawtooth', baseFreq: 68, spanFreq: 152, baseGain: 0.018, spanGain: 0.028 },
     superbike: { type: 'sawtooth', baseFreq: 96, spanFreq: 205, baseGain: 0.016, spanGain: 0.025 },
-    cruiser:   { type: 'triangle', baseFreq: 34, spanFreq: 68,  baseGain: 0.020, spanGain: 0.024 }
+    cruiser:   { type: 'triangle', baseFreq: 34, spanFreq: 68,  baseGain: 0.020, spanGain: 0.024 },
+    sleigh:    { type: 'sine',     baseFreq: 64, spanFreq: 112, baseGain: 0.012, spanGain: 0.018 }
   };
 
   const MASIL_BASE_URL = 'https://kiuza1004.github.io/masil-music/';

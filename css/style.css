@@ -975,6 +975,7 @@ body {
 
 .vehicle-filter-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 

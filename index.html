@@ -3,23 +3,23 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>Motion Driver 1 (v2.6.1) - 모션캡쳐 3D 드라이브 게임</title>
-  <link rel="stylesheet" href="css/style.css?v=2.6.1" />
+  <title>Motion Driver 1 (v2.7.0) - 모션캡쳐 3D 드라이브 게임</title>
+  <link rel="stylesheet" href="css/style.css?v=2.7.0" />
 
   <!-- 하위 호환성과 안정성이 검증된 오픈소스 라이브러리 (비용 0원) -->
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js" crossorigin="anonymous" defer></script>
 
-  <script src="js/config.js?v=2.6.1" defer></script>
-  <script src="js/assets.js?v=2.6.1" defer></script>
-  <script src="js/vehicles.js?v=2.6.1" defer></script>
-  <script src="js/showroom.js?v=2.6.1" defer></script>
-  <script src="js/audio.js?v=2.6.1" defer></script>
-  <script src="js/motion.js?v=2.6.1" defer></script>
-  <script src="js/game.js?v=2.6.1" defer></script>
-  <script src="js/city_game.js?v=2.6.1" defer></script>
-  <script src="js/main.js?v=2.6.1" defer></script>
+  <script src="js/config.js?v=2.7.0" defer></script>
+  <script src="js/assets.js?v=2.7.0" defer></script>
+  <script src="js/vehicles.js?v=2.7.0" defer></script>
+  <script src="js/showroom.js?v=2.7.0" defer></script>
+  <script src="js/audio.js?v=2.7.0" defer></script>
+  <script src="js/motion.js?v=2.7.0" defer></script>
+  <script src="js/game.js?v=2.7.0" defer></script>
+  <script src="js/city_game.js?v=2.7.0" defer></script>
+  <script src="js/main.js?v=2.7.0" defer></script>
 </head>
 <body>
   <!-- 3D 게임 캔버스 컨테이너 -->
@@ -48,7 +48,7 @@
     </div>
     <div class="hud-actions">
       <span id="hud-fps-tag" class="hud-fps-tag">60 FPS</span>
-      <span id="hud-version-tag" class="hud-version-tag">v2.6.1</span>
+      <span id="hud-version-tag" class="hud-version-tag">v2.7.0</span>
       <button id="btn-music-picker" class="music-picker-btn" title="마실뮤직·배경음악 선곡 (단축키 M)">🎧 <span id="hud-music-title">선곡</span></button>
       <button id="btn-music-next" class="icon-btn" title="다음 곡으로 전환 (단축키 N)">⏭</button>
       <button id="btn-lka" class="icon-btn" title="차선 이탈 방지 & 회전 보조 켜기/끄기">🛣️</button>
@@ -168,11 +168,11 @@
     <div class="modal-card">
       <div class="modal-top-badges">
         <div class="badge">MOTION CAPTURE 3D</div>
-        <div id="start-version-badge" class="version-pill">v2.6.1</div>
+        <div id="start-version-badge" class="version-pill">v2.7.0</div>
         <div id="mobile-mode-badge" class="mobile-pill hidden">📱 모바일 고속</div>
       </div>
       <h1>MOTION DRIVER 1</h1>
-      <div id="start-build-meta" class="build-meta">v2.6.1 · 유선형 3D 리무진 스컬프팅 · 360° 차고 쇼룸 · 주행 중심 신호</div>
+      <div id="start-build-meta" class="build-meta">v2.7.0 · 고품질 3D GLB 차종 8종 · 360° 차고 쇼룸 · 주행 중심 신호</div>
       <p class="subtitle">끝없이 이어지는 무한 도심 사거리와 4.8km 곡선 고속도로를 모션캡쳐·터치·자이로로 주행하세요.</p>
 
       <div class="settings-grid">
@@ -188,9 +188,10 @@
             <label for="select-vehicle-id">차종 선택</label>
             <div class="vehicle-header-controls">
               <div id="vehicle-filter-tabs" class="vehicle-filter-tabs" role="tablist" aria-label="차종 분류">
-                <button type="button" class="vehicle-tab-btn active" data-filter="all">전체 7</button>
+                <button type="button" class="vehicle-tab-btn active" data-filter="all">전체 8</button>
                 <button type="button" class="vehicle-tab-btn" data-filter="luxury">🚘 럭셔리카 5</button>
                 <button type="button" class="vehicle-tab-btn" data-filter="motorcycle">🏍️ 오토바이 2</button>
+                <button type="button" class="vehicle-tab-btn" data-filter="special">🎅 스페셜 1</button>
               </div>
               <button id="btn-open-showroom" class="showroom-open-btn" type="button" title="360° 회전하며 차종 디자인 감상">🔄 3D 쇼룸</button>
             </div>
@@ -203,6 +204,7 @@
             <option value="luxury_hyper">하이퍼 럭셔리 쿠페 (럭셔리카)</option>
             <option value="moto_superbike">슈퍼스포츠 바이크 (오토바이)</option>
             <option value="moto_cruiser">럭셔리 투어링 바이크 (오토바이)</option>
+            <option value="santa_sleigh">산타 루돌프 썰매 (스페셜)</option>
           </select>
           <div id="vehicle-picker-grid" class="vehicle-picker-grid" role="listbox" aria-label="차종 목록"></div>
           <div id="vehicle-spec-desc" class="vehicle-spec-desc">균형 잡힌 럭셔리 스포츠 쿠페 (정밀 핸들링 · 기본 기준 물리)</div>
@@ -301,7 +303,7 @@
           <h3>1. 시작 전 설정 안내</h3>
           <ul>
             <li><strong>주행 코스:</strong> 끝없이 이어지는 <code>도심 사거리 주행</code>(30m 4차선·신호등·좌/우회전)과 <code>고속도로 장거리 주행</code>(4.8km 곡선·터널·졸음쉼터·휴게소) 중 선택합니다.</li>
-            <li><strong>차종 선택 (럭셔리카 5종 · 오토바이 2종):</strong> GT 쿠페·프레스티지 리무진·럭셔리 SUV·오픈톱 로드스터·하이퍼카·슈퍼스포츠 바이크·크루저 바이크 중 원하는 차종을 고르면 배경 3D 모델·가속력·엔진 사운드가 즉시 전환되며, 오토바이는 코너 기울기(린앵글)와 좁은 차폭 회피가 적용됩니다.</li>
+            <li><strong>차종 선택 (럭셔리카 5종 · 오토바이 2종 · 스페셜 1종 3D GLB):</strong> GT 쿠페·프레스티지 리무진·럭셔리 SUV·오픈톱 로드스터·하이퍼카·슈퍼스포츠 바이크·크루저 바이크·산타 루돌프 썰매 중 원하는 차종을 고르면 전용 3D GLB 모델·가속력·엔진 사운드가 즉시 전환되며, <code>🔄 3D 쇼룸</code>에서 360° 회전·확대 감상이 가능합니다. 오토바이는 코너 기울기(린앵글)와 좁은 차폭 회피가 적용됩니다.</li>
             <li><strong>운전 모드:</strong> PC 웹캠(<code>양손 모션</code> / <code>한손 모션</code>), 스마트폰(<code>터치 패드</code> / <code>자이로 기울기</code>), <code>키보드 모드</code>를 지원합니다. (모바일 접속 시 자동으로 터치 모드 및 고속 경량 품질로 설정됩니다.)</li>
             <li><strong>가속 / 정차 방식 (모션 모드):</strong> <code>수동 제어</code>(주먹=가속, 손펴기=브레이크) 또는 <code>자동 서행</code>(자동 순항 중 손펴기로만 감속·정차)을 선택합니다.</li>
             <li><strong>그래픽 품질 &amp; 민감도:</strong> 기기 사양에 따라 <code>자동 최적화</code>·<code>초고속 경량 모드</code>·<code>고품질 모드</code>를 선택하고, 핸들 민감도(<code>0.6x~1.8x</code>)를 조절하세요.</li>

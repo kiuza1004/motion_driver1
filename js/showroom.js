@@ -179,7 +179,7 @@
       this.turntable.add(this.vehicleGroup);
 
       const meta = built.meta;
-      this.targetCamDist = meta.isMoto ? 4.3 : 5.5;
+      this.targetCamDist = meta.camDistShowroom || (meta.isMoto ? 4.2 : 5.5);
       this.camDist = this.targetCamDist;
       this.popProgress = 0;
 
@@ -202,7 +202,7 @@
         : { isMoto: false };
       this.orbitYaw = 0.68;
       this.orbitPitch = 0.24;
-      this.targetCamDist = meta.isMoto ? 4.3 : 5.5;
+      this.targetCamDist = meta.camDistShowroom || (meta.isMoto ? 4.2 : 5.5);
       this.velYaw = 0;
       this.velPitch = 0;
     }

@@ -10,6 +10,13 @@
    */
   const MODEL_SPECS = {
     player_car: { path: 'assets/models/player_car.glb', fitAxis: 'z', targetSize: 4.3, rotY: Math.PI, essential: true, balanced: true },
+    luxury_sedan: { path: 'assets/models/luxury_sedan.glb', fitAxis: 'z', targetSize: 4.65, rotY: 0, essential: true, balanced: true },
+    luxury_suv: { path: 'assets/models/luxury_suv.glb', fitAxis: 'z', targetSize: 4.55, rotY: 0, essential: true, balanced: true },
+    luxury_roadster: { path: 'assets/models/luxury_roadster.glb', fitAxis: 'z', targetSize: 4.40, rotY: 0, essential: true, balanced: true },
+    luxury_hyper: { path: 'assets/models/luxury_hyper.glb', fitAxis: 'z', targetSize: 4.45, rotY: 0, essential: true, balanced: true },
+    moto_superbike: { path: 'assets/models/moto_superbike.glb', fitAxis: 'z', targetSize: 2.55, rotY: 0, essential: true, balanced: true },
+    moto_cruiser: { path: 'assets/models/moto_cruiser.glb', fitAxis: 'z', targetSize: 2.65, rotY: 0, essential: true, balanced: true },
+    santa_sleigh: { path: 'assets/models/santa_sleigh.glb', fitAxis: 'z', targetSize: 4.80, rotY: 0, essential: true, balanced: true },
     ai_car_01: { path: 'assets/models/ai_car_01.glb', fitAxis: 'z', targetSize: 4.2, rotY: Math.PI, essential: true, balanced: true },
     ai_car_02: { path: 'assets/models/ai_car_02.glb', fitAxis: 'z', targetSize: 4.4, rotY: Math.PI, essential: true, balanced: true },
     ai_car_03: { path: 'assets/models/ai_car_03.glb', fitAxis: 'z', targetSize: 4.2, rotY: Math.PI, essential: true, balanced: true },
@@ -202,11 +209,14 @@
             if (lightweightShading) {
               // 모바일에서는 고비용 PBR 노멀/러프니스/메탈니스 맵을 해제하고 가벼운 Lambert 셰이더로 변환
               const lambert = new THREE.MeshLambertMaterial({
+                name: mat.name || '',
                 color: mat.color ? mat.color.clone() : new THREE.Color(0xffffff),
                 map: mat.map || null,
                 emissive: mat.emissive ? mat.emissive.clone() : new THREE.Color(0x000000),
                 transparent: Boolean(mat.transparent),
-                opacity: typeof mat.opacity === 'number' ? mat.opacity : 1
+                opacity: typeof mat.opacity === 'number' ? mat.opacity : 1,
+                vertexColors: Boolean(mat.vertexColors),
+                side: typeof mat.side === 'number' ? mat.side : THREE.FrontSide
               });
               if (mat.normalMap) mat.normalMap.dispose();
               if (mat.roughnessMap) mat.roughnessMap.dispose();
