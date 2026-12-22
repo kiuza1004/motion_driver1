@@ -101,7 +101,7 @@
     let lkaEnabled = true;
 
     // 버전 표시 및 모바일 기본 세팅 동기화
-    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.1.0';
+    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.2.0';
     const buildLabel = global.GAME_CONFIG.BUILD_LABEL || '';
     if (dom.hudVersionTag) dom.hudVersionTag.textContent = appVer;
     if (dom.startVersionBadge) dom.startVersionBadge.textContent = appVer;
@@ -281,8 +281,8 @@
 
     function resolveQualityProfile() {
       const sel = dom.qualityModeSelect ? dom.qualityModeSelect.value : 'auto';
-      if (sel === 'fast' || sel === 'high') return sel;
-      return isMobile ? 'fast' : 'high';
+      if (sel === 'fast' || sel === 'balanced' || sel === 'high') return sel;
+      return isMobile ? 'fast' : 'balanced';
     }
 
     function loadAssetsAndPreview(forceRebuild) {

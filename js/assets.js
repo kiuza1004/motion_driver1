@@ -3,24 +3,25 @@
 
   /**
    * 외부 GLB 3D 모델 및 JPG 텍스처 통합 로더/캐시 매니저 (Three.js r147 UMD 호환)
-   * - 품질 프로파일('fast' | 'high') 지원:
-   *   * fast(모바일 기본): 핵심 차량 4종 + 도로/인도 텍스처만 로드(초기 로딩 75% 절감) + PBR 맵을 Lambert로 경량화
-   *   * high(PC 기본): 13종 전체 GLB 3D 모델 로드
+   * - 품질 프로파일('fast' | 'balanced' | 'high') 지원:
+   *   * fast(모바일 기본): 핵심 차량 4종 + 도로/인도 텍스처만 로드 + Lambert 셰이더 경량화
+   *   * balanced(PC 기본): 차량 4종 + 빌딩 5종 로드 + PBR 노멀/러프니스 해제(Lambert 60fps 최적화)
+   *   * high(고품질): 13종 전체 GLB 3D 모델 로드
    */
   const MODEL_SPECS = {
-    player_car: { path: 'assets/models/player_car.glb', fitAxis: 'z', targetSize: 4.3, rotY: Math.PI, essential: true },
-    ai_car_01: { path: 'assets/models/ai_car_01.glb', fitAxis: 'z', targetSize: 4.2, rotY: Math.PI, essential: true },
-    ai_car_02: { path: 'assets/models/ai_car_02.glb', fitAxis: 'z', targetSize: 4.4, rotY: Math.PI, essential: true },
-    ai_car_03: { path: 'assets/models/ai_car_03.glb', fitAxis: 'z', targetSize: 4.2, rotY: Math.PI, essential: true },
-    building_01: { path: 'assets/models/building_01.glb', fitAxis: 'y', targetSize: 12.5, rotY: 0, essential: false },
-    building_02: { path: 'assets/models/building_02.glb', fitAxis: 'y', targetSize: 18.0, rotY: 0, essential: false },
-    building_03: { path: 'assets/models/building_03.glb', fitAxis: 'y', targetSize: 16.5, rotY: 0, essential: false },
-    building_04: { path: 'assets/models/building_04.glb', fitAxis: 'y', targetSize: 27.0, rotY: 0, essential: false },
-    building_05: { path: 'assets/models/building_05.glb', fitAxis: 'y', targetSize: 22.0, rotY: 0, essential: false },
-    tree_01: { path: 'assets/models/tree_01.glb', fitAxis: 'y', targetSize: 5.4, rotY: 0, essential: false },
-    tree_02: { path: 'assets/models/tree_02.glb', fitAxis: 'y', targetSize: 6.2, rotY: 0, essential: false },
-    street_lamp: { path: 'assets/models/street_lamp.glb', fitAxis: 'y', targetSize: 6.4, rotY: 0, essential: false },
-    traffic_light: { path: 'assets/models/traffic_light.glb', fitAxis: 'y', targetSize: 5.2, rotY: 0, essential: false }
+    player_car: { path: 'assets/models/player_car.glb', fitAxis: 'z', targetSize: 4.3, rotY: Math.PI, essential: true, balanced: true },
+    ai_car_01: { path: 'assets/models/ai_car_01.glb', fitAxis: 'z', targetSize: 4.2, rotY: Math.PI, essential: true, balanced: true },
+    ai_car_02: { path: 'assets/models/ai_car_02.glb', fitAxis: 'z', targetSize: 4.4, rotY: Math.PI, essential: true, balanced: true },
+    ai_car_03: { path: 'assets/models/ai_car_03.glb', fitAxis: 'z', targetSize: 4.2, rotY: Math.PI, essential: true, balanced: true },
+    building_01: { path: 'assets/models/building_01.glb', fitAxis: 'y', targetSize: 12.5, rotY: 0, essential: false, balanced: true },
+    building_02: { path: 'assets/models/building_02.glb', fitAxis: 'y', targetSize: 18.0, rotY: 0, essential: false, balanced: true },
+    building_03: { path: 'assets/models/building_03.glb', fitAxis: 'y', targetSize: 16.5, rotY: 0, essential: false, balanced: true },
+    building_04: { path: 'assets/models/building_04.glb', fitAxis: 'y', targetSize: 27.0, rotY: 0, essential: false, balanced: true },
+    building_05: { path: 'assets/models/building_05.glb', fitAxis: 'y', targetSize: 22.0, rotY: 0, essential: false, balanced: true },
+    tree_01: { path: 'assets/models/tree_01.glb', fitAxis: 'y', targetSize: 5.4, rotY: 0, essential: false, balanced: false },
+    tree_02: { path: 'assets/models/tree_02.glb', fitAxis: 'y', targetSize: 6.2, rotY: 0, essential: false, balanced: false },
+    street_lamp: { path: 'assets/models/street_lamp.glb', fitAxis: 'y', targetSize: 6.4, rotY: 0, essential: false, balanced: false },
+    traffic_light: { path: 'assets/models/traffic_light.glb', fitAxis: 'y', targetSize: 5.2, rotY: 0, essential: false, balanced: false }
   };
 
   const TEXTURE_SPECS = {
@@ -38,18 +39,23 @@
     }
 
     /**
-     * 지정 품질 프로파일('fast' | 'high')에 맞춰 GLB 모델과 텍스처 로딩
+     * 지정 품질 프로파일('fast' | 'balanced' | 'high')에 맞춰 GLB 모델과 텍스처 로딩
      * @param {(loaded: number, total: number) => void} onProgress
-     * @param {'fast' | 'high'} quality
+     * @param {'fast' | 'balanced' | 'high'} quality
      */
     loadAll(onProgress, quality) {
       const isMobile = Boolean(global.GAME_CONFIG && global.GAME_CONFIG.IS_MOBILE);
-      const targetQuality = quality === 'fast' || quality === 'high'
+      const targetQuality = (quality === 'fast' || quality === 'balanced' || quality === 'high')
         ? quality
-        : (isMobile ? 'fast' : 'high');
+        : (isMobile ? 'fast' : 'balanced');
 
-      // 이미 같은 품질 또는 더 높은(high) 품질이 로드되어 있으면 즉시 완료
-      if (this.isLoaded && (this.loadedQuality === targetQuality || this.loadedQuality === 'high')) {
+      const rank = { fast: 1, balanced: 2, high: 3 };
+      const curRank = rank[this.loadedQuality] || 0;
+      const targetRank = rank[targetQuality];
+
+      // 이미 요청 수준 이상의 에셋이 로드되어 있으면 프로파일만 갱신하고 즉시 완료
+      if (this.isLoaded && curRank >= targetRank) {
+        this.loadedQuality = targetQuality;
         if (typeof onProgress === 'function') {
           onProgress(1, 1);
         }
@@ -70,10 +76,11 @@
       const gltfLoader = new THREE.GLTFLoader();
       const texLoader = new THREE.TextureLoader();
 
-      // fast 프로파일: 필수 차량 4종 + 텍스처만 로드 (이미 로드된 모델은 재로드 생략)
+      // fast: 차량 4종 / balanced: 차량 4종+빌딩 5종(가로수·폴대 소품 제외) / high: 전체 13종
       const modelEntries = Object.entries(MODEL_SPECS).filter(([key, spec]) => {
         if (this.models[key]) return false;
         if (targetQuality === 'fast' && !spec.essential) return false;
+        if (targetQuality === 'balanced' && !spec.balanced) return false;
         if (isMobile && key === 'traffic_light') return false;
         return true;
       });
@@ -95,14 +102,14 @@
         }
       };
 
-      const isFast = targetQuality === 'fast';
+      const useLightShading = targetQuality !== 'high';
 
       const modelPromises = modelEntries.map(([key, spec]) =>
         new Promise((resolve) => {
           gltfLoader.load(
             spec.path,
             (gltf) => {
-              this.models[key] = this._normalizeModel(gltf.scene, spec, isFast);
+              this.models[key] = this._normalizeModel(gltf.scene, spec, useLightShading);
               report();
               resolve();
             },
@@ -124,7 +131,7 @@
               tex.wrapS = THREE.RepeatWrapping;
               tex.wrapT = THREE.RepeatWrapping;
               tex.encoding = THREE.sRGBEncoding;
-              tex.anisotropy = isFast ? 1 : 4;
+              tex.anisotropy = useLightShading ? 1 : 2;
               this.textures[key] = tex;
               report();
               resolve();

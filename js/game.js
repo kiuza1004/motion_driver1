@@ -92,9 +92,11 @@
       this.camera = null;
       this.renderer = null;
       this.isMobile = Boolean(global.GAME_CONFIG && global.GAME_CONFIG.IS_MOBILE);
-      this.isLightweight = Boolean(
-        global.AssetManager && global.AssetManager.loadedQuality === 'fast'
-      );
+      this.qualityProfile =
+        (global.AssetManager && global.AssetManager.loadedQuality) ||
+        (this.isMobile ? 'fast' : 'balanced');
+      this.isUltraLight = this.qualityProfile === 'fast';
+      this.isLightweight = this.qualityProfile !== 'high';
       this.minimapCounter = 0;
 
       this.playerCar = null;
@@ -177,24 +179,26 @@
       this.dayFogColor = new THREE.Color(0x93c5fd);
       this.tunnelFogColor = new THREE.Color(0x1e293b);
       this.scene.background = this.skyColor.clone();
-      this.scene.fog = this.isLightweight
-        ? new THREE.Fog(0x93c5fd, 75, 185)
-        : new THREE.Fog(0x93c5fd, 120, 275);
+      const fogNear = this.isUltraLight ? 65 : (this.isLightweight ? 95 : 115);
+      const fogFar = this.isUltraLight ? 170 : (this.isLightweight ? 220 : 265);
+      const camFar = this.isUltraLight ? 190 : (this.isLightweight ? 240 : 300);
+      this.scene.fog = new THREE.Fog(0x93c5fd, fogNear, fogFar);
 
       const width = this.container.clientWidth || global.innerWidth;
       const height = this.container.clientHeight || global.innerHeight;
-      this.camera = new THREE.PerspectiveCamera(64, width / height, 0.1, this.isLightweight ? 200 : 320);
+      this.camera = new THREE.PerspectiveCamera(64, width / height, 0.1, camFar);
       this.camera.position.set(2.6, 4.6, 9.2);
       this.camera.lookAt(2.6, 1.4, -22);
 
       this.renderer = new THREE.WebGLRenderer({
-        antialias: !this.isLightweight,
+        antialias: this.qualityProfile === 'high',
         powerPreference: 'high-performance'
       });
       this.renderer.setSize(width, height);
-      this.renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, this.isLightweight ? 1.0 : 2));
+      const maxDpr = this.isUltraLight ? 1.0 : (this.qualityProfile === 'balanced' ? 1.25 : 1.5);
+      this.renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, maxDpr));
       this.renderer.outputEncoding = THREE.sRGBEncoding;
-      if (!this.isLightweight) {
+      if (this.qualityProfile === 'high') {
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         this.renderer.toneMappingExposure = 1.1;
       } else {
@@ -203,16 +207,18 @@
       this.container.innerHTML = '';
       this.container.appendChild(this.renderer.domElement);
 
-      const hemiLight = new THREE.HemisphereLight(0xf0f9ff, 0x334155, 1.05);
+      const hemiLight = new THREE.HemisphereLight(0xf0f9ff, 0x334155, 1.08);
       this.scene.add(hemiLight);
 
-      const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.1);
+      const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.05);
       sunLight.position.set(40, 75, 35);
       this.scene.add(sunLight);
 
-      const fillLight = new THREE.DirectionalLight(0xbfdbfe, 0.4);
-      fillLight.position.set(-40, 40, -30);
-      this.scene.add(fillLight);
+      if (!this.isLightweight) {
+        const fillLight = new THREE.DirectionalLight(0xbfdbfe, 0.38);
+        fillLight.position.set(-40, 40, -30);
+        this.scene.add(fillLight);
+      }
 
       this.shared.wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.34, 12);
       this.shared.wheelGeo.rotateZ(Math.PI / 2);
@@ -1352,7 +1358,8 @@
 
       this.renderer.render(this.scene, this.camera);
       this.minimapCounter += 1;
-      if (!this.isLightweight || this.minimapCounter % 4 === 0) {
+      const mmStep = this.isUltraLight ? 4 : (this.qualityProfile === 'balanced' ? 2 : 1);
+      if (this.minimapCounter % mmStep === 0) {
         this._renderHighwayMinimap();
       }
       this._emitHud(input.steerDeg, this.smoothThrottle, this.smoothBrake);

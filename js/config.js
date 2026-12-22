@@ -9,8 +9,8 @@
    * 게임 물리, 모션캡쳐 보정, 도로 규격 상수 모음
    */
   const GAME_CONFIG = {
-    APP_VERSION: 'v2.1.0',
-    BUILD_LABEL: '무한 순환 도심(벽 제거) · 30m 넓은 4차선 · 구역별 빌딩/광장/표지판',
+    APP_VERSION: 'v2.2.0',
+    BUILD_LABEL: 'PC·모바일 60FPS 쾌적 최적화 · 무한 순환 도심 · 30m 넓은 4차선',
     IS_MOBILE: Boolean(isMobileDevice),
 
     // 고속도로 규격 및 물리 (4.8km 장거리 곡선·쉼터·휴게소 코스)
@@ -61,9 +61,9 @@
       GRIP_FIST_RATIO: 1.34,    // 주먹 판정 임계 비율
       GRIP_OPEN_RATIO: 1.48,    // 손바닥 펼침 판정 임계 비율 (기울어진 손도 안정 감지)
       LOST_HAND_GRACE_MS: 420,  // 손 이탈 시 감속 전 유예 시간(ms)
-      CAMERA_WIDTH: isMobileDevice ? 200 : 320,
-      CAMERA_HEIGHT: isMobileDevice ? 150 : 240,
-      INFERENCE_INTERVAL_MS: isMobileDevice ? 85 : 40
+      CAMERA_WIDTH: isMobileDevice ? 192 : 256,
+      CAMERA_HEIGHT: isMobileDevice ? 144 : 192,
+      INFERENCE_INTERVAL_MS: isMobileDevice ? 95 : 52
     },
 
     STORAGE_BEST_KEY: 'motion_driver1_best_score',

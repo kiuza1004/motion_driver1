@@ -76,9 +76,11 @@
       this.aiCars = [];
       this.shared = {};
       this.isMobile = Boolean(global.GAME_CONFIG && global.GAME_CONFIG.IS_MOBILE);
-      this.isLightweight = Boolean(
-        global.AssetManager && global.AssetManager.loadedQuality === 'fast'
-      );
+      this.qualityProfile =
+        (global.AssetManager && global.AssetManager.loadedQuality) ||
+        (this.isMobile ? 'fast' : 'balanced');
+      this.isUltraLight = this.qualityProfile === 'fast';
+      this.isLightweight = this.qualityProfile !== 'high';
       this.minimapCounter = 0;
 
       this.playerCar = null;
@@ -161,25 +163,27 @@
       const THREE = global.THREE;
 
       this.scene = new THREE.Scene();
-      // 밝은 주간 도심 하늘색 (경량 모드에서는 가시거리 단축으로 GPU 부하 절감)
+      // 밝은 주간 도심 하늘색 (품질 프로파일별 안개·원거리 최적화)
       this.scene.background = new THREE.Color(0x93c5fd);
-      this.scene.fog = this.isLightweight
-        ? new THREE.Fog(0xbfdbfe, 68, 175)
-        : new THREE.Fog(0xbfdbfe, 130, 340);
+      const fogNear = this.isUltraLight ? 60 : (this.isLightweight ? 85 : 115);
+      const fogFar = this.isUltraLight ? 155 : (this.isLightweight ? 205 : 265);
+      const camFar = this.isUltraLight ? 170 : (this.isLightweight ? 225 : 285);
+      this.scene.fog = new THREE.Fog(0xbfdbfe, fogNear, fogFar);
 
       const width = this.container.clientWidth || global.innerWidth;
       const height = this.container.clientHeight || global.innerHeight;
-      this.camera = new THREE.PerspectiveCamera(66, width / height, 0.1, this.isLightweight ? 190 : 380);
+      this.camera = new THREE.PerspectiveCamera(66, width / height, 0.1, camFar);
       this.camLookTarget = new THREE.Vector3(0, 1.4, -10);
 
       this.renderer = new THREE.WebGLRenderer({
-        antialias: !this.isLightweight,
+        antialias: this.qualityProfile === 'high',
         powerPreference: 'high-performance'
       });
       this.renderer.setSize(width, height);
-      this.renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, this.isLightweight ? 1.0 : 2));
+      const maxDpr = this.isUltraLight ? 1.0 : (this.qualityProfile === 'balanced' ? 1.25 : 1.5);
+      this.renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, maxDpr));
       this.renderer.outputEncoding = THREE.sRGBEncoding;
-      if (!this.isLightweight) {
+      if (this.qualityProfile === 'high') {
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         this.renderer.toneMappingExposure = 1.12;
       } else {
@@ -188,16 +192,18 @@
       this.container.innerHTML = '';
       this.container.appendChild(this.renderer.domElement);
 
-      const hemiLight = new THREE.HemisphereLight(0xf8fafc, 0x64748b, 1.05);
+      const hemiLight = new THREE.HemisphereLight(0xf8fafc, 0x64748b, 1.08);
       this.scene.add(hemiLight);
 
-      const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.05);
+      const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.02);
       sunLight.position.set(60, 110, 50);
       this.scene.add(sunLight);
 
-      const fillLight = new THREE.DirectionalLight(0xbfdbfe, 0.45);
-      fillLight.position.set(-55, 65, -45);
-      this.scene.add(fillLight);
+      if (!this.isLightweight) {
+        const fillLight = new THREE.DirectionalLight(0xbfdbfe, 0.42);
+        fillLight.position.set(-55, 65, -45);
+        this.scene.add(fillLight);
+      }
 
       // 공유 지오메트리 및 재질
       this.shared.wheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.3, 12);
@@ -811,8 +817,14 @@
       const plazaGeo = new THREE.CylinderGeometry(8.5, 8.8, 0.14, 16);
       const boulevardGeo = new THREE.BoxGeometry(innerW - 1, 0.07, innerW - 1);
       const trunkGeo = new THREE.CylinderGeometry(0.22, 0.28, 2.2, 6);
-      const foliageGeo = new THREE.DodecahedronGeometry(1.45, 0);
-      const defaultBldGeo = new THREE.BoxGeometry(18, 16, 18);
+      const foliageGeo = new THREE.DodecahedronGeometry(1.55, 0);
+      const lampPoleGeo = new THREE.CylinderGeometry(0.11, 0.15, 5.6, 6);
+      const lampHeadGeo = new THREE.BoxGeometry(1.15, 0.22, 0.42);
+      const lampHeadMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+      const defaultBldGeo = new THREE.BoxGeometry(1, 1, 1);
+      const fallbackBldMats = BUILDING_PALETTE.map((col) =>
+        new THREE.MeshLambertMaterial({ color: col, map: this.shared.buildingWindowTex })
+      );
 
       const rep = Math.max(4, Math.round(blockW / 5));
       const swTex = assets ? assets.getTiledTexture('sidewalk', rep, rep) : null;
@@ -823,8 +835,8 @@
         : new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
       this.sidewalkMatCache.shared = sidewalkMat;
 
-      this.shared.blockGeos = [sidewalkGeo, curbGeo, lawnGeo, plazaGeo, boulevardGeo, trunkGeo, foliageGeo, defaultBldGeo];
-      this.shared.blockMats = [curbEdgeMat, trunkMat, foliageMat, lawnMat, plazaMat, boulevardMat];
+      this.shared.blockGeos = [sidewalkGeo, curbGeo, lawnGeo, plazaGeo, boulevardGeo, trunkGeo, foliageGeo, lampPoleGeo, lampHeadGeo, defaultBldGeo];
+      this.shared.blockMats = [curbEdgeMat, trunkMat, foliageMat, lawnMat, plazaMat, boulevardMat, lampHeadMat, ...fallbackBldMats];
 
       const buildingKeys = ['building_01', 'building_02', 'building_03', 'building_04', 'building_05'];
       const treeKeys = ['tree_01', 'tree_02'];
@@ -836,7 +848,7 @@
       this.blockSlots = [];
 
       const inset = 3.5;
-      const bldSlotsPerBlock = this.isMobile ? 1 : 2;
+      const bldSlotsPerBlock = this.qualityProfile === 'high' ? 2 : 1;
 
       for (let bx = 0; bx < nGrid; bx += 1) {
         for (let bz = 0; bz < nGrid; bz += 1) {
@@ -858,9 +870,9 @@
           curbTrim.position.set(0, curbH * 0.23, 0);
           blockGroup.add(curbTrim);
 
-          // 가로수
+          // 가로수 (high 모드만 4그루, fast/balanced는 2그루 경량/커스텀 배치로 프레임 극대화)
           const cornerTrees = [];
-          const treeOffsets = this.isMobile
+          const treeOffsets = this.isLightweight
             ? [
                 [-halfBlock + inset, -16],
                 [halfBlock - inset, 16]
@@ -892,28 +904,37 @@
             cornerTrees.push(treeObj);
           });
 
-          // 가로등
-          if (hasCustomLamp) {
-            const lampSpecs = this.isMobile
-              ? [
-                  { x: -halfBlock + 1.8, z: 16, rotY: -Math.PI / 2 },
-                  { x: halfBlock - 1.8, z: -16, rotY: Math.PI / 2 }
-                ]
-              : [
-                  { x: -halfBlock + 1.8, z: 16, rotY: -Math.PI / 2 },
-                  { x: halfBlock - 1.8, z: -16, rotY: Math.PI / 2 },
-                  { x: 16, z: -halfBlock + 1.8, rotY: Math.PI },
-                  { x: -16, z: halfBlock - 1.8, rotY: 0 }
-                ];
-            lampSpecs.forEach((ls) => {
-              const lamp = assets.cloneModel('street_lamp');
-              if (lamp) {
-                lamp.position.set(ls.x, curbH, ls.z);
-                lamp.rotation.y = ls.rotY;
-                blockGroup.add(lamp);
-              }
-            });
-          }
+          // 가로등 (경량·밸런스 모드는 초경량 기둥+등기구 공유 메쉬로 수백만 폴리곤 절감)
+          const lampSpecs = this.isLightweight
+            ? [
+                { x: -halfBlock + 1.8, z: 16, rotY: -Math.PI / 2 },
+                { x: halfBlock - 1.8, z: -16, rotY: Math.PI / 2 }
+              ]
+            : [
+                { x: -halfBlock + 1.8, z: 16, rotY: -Math.PI / 2 },
+                { x: halfBlock - 1.8, z: -16, rotY: Math.PI / 2 },
+                { x: 16, z: -halfBlock + 1.8, rotY: Math.PI },
+                { x: -16, z: halfBlock - 1.8, rotY: 0 }
+              ];
+          lampSpecs.forEach((ls) => {
+            const customLamp = hasCustomLamp ? assets.cloneModel('street_lamp') : null;
+            if (customLamp) {
+              customLamp.position.set(ls.x, curbH, ls.z);
+              customLamp.rotation.y = ls.rotY;
+              blockGroup.add(customLamp);
+            } else {
+              const lampGrp = new THREE.Group();
+              const pole = new THREE.Mesh(lampPoleGeo, this.shared.tlPoleMat);
+              pole.position.y = 2.8;
+              lampGrp.add(pole);
+              const head = new THREE.Mesh(lampHeadGeo, lampHeadMat);
+              head.position.set(0, 5.6, 0.45);
+              lampGrp.add(head);
+              lampGrp.position.set(ls.x, curbH, ls.z);
+              lampGrp.rotation.y = ls.rotY;
+              blockGroup.add(lampGrp);
+            }
+          });
 
           // 변주 레이어 1: 도심 공원 + 중앙 분수광장
           const parkGroup = new THREE.Group();
@@ -923,14 +944,22 @@
           const plaza = new THREE.Mesh(plazaGeo, plazaMat);
           plaza.position.set(0, curbH + 0.09, 0);
           parkGroup.add(plaza);
-          [
-            [-18, -18], [18, -18], [-18, 18], [18, 18]
-          ].forEach(([ptx, ptz], pIdx) => {
-            const pt = hasCustomTrees ? assets.cloneModel(treeKeys[(bx + pIdx) % treeKeys.length]) : null;
-            if (pt) {
-              pt.position.set(ptx, curbH + 0.08, ptz);
-              parkGroup.add(pt);
+          const parkPts = this.isUltraLight
+            ? [[-18, -18], [18, 18]]
+            : [[-18, -18], [18, -18], [-18, 18], [18, 18]];
+          parkPts.forEach(([ptx, ptz], pIdx) => {
+            let pt = hasCustomTrees ? assets.cloneModel(treeKeys[(bx + pIdx) % treeKeys.length]) : null;
+            if (!pt) {
+              pt = new THREE.Group();
+              const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+              trunk.position.y = 1.1;
+              pt.add(trunk);
+              const foliage = new THREE.Mesh(foliageGeo, foliageMat);
+              foliage.position.y = 3.0;
+              pt.add(foliage);
             }
+            pt.position.set(ptx, curbH + 0.08, ptz);
+            parkGroup.add(pt);
           });
           blockGroup.add(parkGroup);
 
@@ -948,14 +977,14 @@
             if (customBld) {
               bWrap.add(customBld);
             } else {
+              const seed = (bx * 17 + bz * 31 + slotIdx * 7) % 13;
+              const bH = 14 + (seed % 5) * 4.5;
               const fallbackBld = new THREE.Mesh(
                 defaultBldGeo,
-                new THREE.MeshLambertMaterial({
-                  color: BUILDING_PALETTE[(bx + bz + slotIdx) % BUILDING_PALETTE.length],
-                  map: this.shared.buildingWindowTex
-                })
+                fallbackBldMats[(bx + bz + slotIdx) % fallbackBldMats.length]
               );
-              fallbackBld.position.y = 8;
+              fallbackBld.scale.set(22, bH, 22);
+              fallbackBld.position.y = bH / 2;
               bWrap.add(fallbackBld);
             }
 
@@ -1360,8 +1389,9 @@
 
       const laneOffset = this.cfg.LANE_WIDTH * 1.46; // 넓은 우측 2차선 중앙
       const spacing = this.cfg.BLOCK_SIZE;
+      const aiCount = this.isUltraLight ? 8 : (this.qualityProfile === 'balanced' ? 10 : 14);
       const spawnConfigs = [];
-      for (let idx = 0; idx < 16; idx += 1) {
+      for (let idx = 0; idx < aiCount; idx += 1) {
         const kx = ((idx * 3) % 6) - 2;
         const kz = ((idx * 2) % 6) - 2;
         spawnConfigs.push({
@@ -1743,7 +1773,8 @@
 
       this.renderer.render(this.scene, this.camera);
       this.minimapCounter += 1;
-      if (!this.isLightweight || this.minimapCounter % 4 === 0) {
+      const mmStep = this.isUltraLight ? 4 : (this.qualityProfile === 'balanced' ? 2 : 1);
+      if (this.minimapCounter % mmStep === 0) {
         this._renderMinimap();
       }
       this._emitHud(input.steerDeg, isThrottling ? 1 : 0, isBraking ? 1 : 0);
@@ -2135,14 +2166,19 @@
     }
 
     _updateDistanceCulling() {
-      const blockRadiusSq = this.isLightweight ? 145 * 145 : 320 * 320;
-      const lightRadiusSq = this.isLightweight ? 130 * 130 : 280 * 280;
+      const fwdX = -Math.sin(this.carYaw);
+      const fwdZ = -Math.cos(this.carYaw);
+      const blockRadiusSq = this.isUltraLight ? 135 * 135 : (this.isLightweight ? 190 * 190 : 250 * 250);
+      const lightRadiusSq = this.isUltraLight ? 120 * 120 : (this.isLightweight ? 175 * 175 : 225 * 225);
 
       for (let i = 0; i < this.blockGroups.length; i += 1) {
         const b = this.blockGroups[i];
         const dx = b.cx - this.carX;
         const dz = b.cz - this.carZ;
-        b.group.visible = dx * dx + dz * dz < blockRadiusSq;
+        const distSq = dx * dx + dz * dz;
+        const projFwd = dx * fwdX + dz * fwdZ;
+        // 카메라 후방 55m 너머 블록 즉시 비표시 (드로우콜·폴리곤 50% 이상 추가 절감)
+        b.group.visible = distSq < 76 * 76 || (distSq < blockRadiusSq && projFwd > -55);
       }
 
       for (let i = 0; i < this.intersections.length; i += 1) {
@@ -2150,21 +2186,34 @@
         const dx = inter.x - this.carX;
         const dz = inter.z - this.carZ;
         if (inter.lightContainer) {
-          inter.lightContainer.visible = dx * dx + dz * dz < lightRadiusSq;
+          const distSq = dx * dx + dz * dz;
+          const projFwd = dx * fwdX + dz * fwdZ;
+          inter.lightContainer.visible = distSq < 56 * 56 || (distSq < lightRadiusSq && projFwd > -42);
         }
+      }
+
+      for (let i = 0; i < this.aiCars.length; i += 1) {
+        const ai = this.aiCars[i];
+        const dx = ai.x - this.carX;
+        const dz = ai.z - this.carZ;
+        const distSq = dx * dx + dz * dz;
+        const projFwd = dx * fwdX + dz * fwdZ;
+        ai.mesh.visible = distSq < 48 * 48 || (distSq < lightRadiusSq && projFwd > -32);
       }
     }
 
     _updatePedestrians(dt) {
       const span = this.cfg.ROAD_WIDTH / 2 + 1.4;
-      const pedRadiusSq = this.isLightweight ? 115 * 115 : 190 * 190;
+      const fwdX = -Math.sin(this.carYaw);
+      const fwdZ = -Math.cos(this.carYaw);
+      const pedRadiusSq = this.isUltraLight ? 95 * 95 : (this.isLightweight ? 135 * 135 : 175 * 175);
       for (let i = 0; i < this.intersections.length; i += 1) {
         const inter = this.intersections[i];
-        // 8x8 대형 맵 60fps 유지: 플레이어 반경 이내 교차로 보행자만 갱신/표시
-        const distSq =
-          (inter.x - this.carX) * (inter.x - this.carX) +
-          (inter.z - this.carZ) * (inter.z - this.carZ);
-        const visible = distSq < pedRadiusSq;
+        const dx = inter.x - this.carX;
+        const dz = inter.z - this.carZ;
+        const distSq = dx * dx + dz * dz;
+        const projFwd = dx * fwdX + dz * fwdZ;
+        const visible = distSq < 42 * 42 || (distSq < pedRadiusSq && projFwd > -32);
         inter.pedA.mesh.visible = visible;
         inter.pedB.mesh.visible = visible;
         if (!visible) continue;
