@@ -9,8 +9,8 @@
    * 게임 물리, 모션캡쳐 보정, 도로 규격 상수 모음
    */
   const GAME_CONFIG = {
-    APP_VERSION: 'v2.5.0',
-    BUILD_LABEL: '럭셔리카 5종·오토바이 2종 차고 선택 · 주행 중심 신호 주기 · 마실뮤직',
+    APP_VERSION: 'v2.6.0',
+    BUILD_LABEL: '360° 3D 차고 쇼룸 · 럭셔리카 5종·오토바이 2종 · 주행 중심 신호',
     IS_MOBILE: Boolean(isMobileDevice),
 
     // 고속도로 규격 및 물리 (4.8km 장거리 곡선·쉼터·휴게소 코스)

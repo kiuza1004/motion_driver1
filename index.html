@@ -3,22 +3,23 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>Motion Driver 1 (v2.5.0) - 모션캡쳐 3D 드라이브 게임</title>
-  <link rel="stylesheet" href="css/style.css?v=2.5.0" />
+  <title>Motion Driver 1 (v2.6.0) - 모션캡쳐 3D 드라이브 게임</title>
+  <link rel="stylesheet" href="css/style.css?v=2.6.0" />
 
   <!-- 하위 호환성과 안정성이 검증된 오픈소스 라이브러리 (비용 0원) -->
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js" crossorigin="anonymous" defer></script>
 
-  <script src="js/config.js?v=2.5.0" defer></script>
-  <script src="js/assets.js?v=2.5.0" defer></script>
-  <script src="js/vehicles.js?v=2.5.0" defer></script>
-  <script src="js/audio.js?v=2.5.0" defer></script>
-  <script src="js/motion.js?v=2.5.0" defer></script>
-  <script src="js/game.js?v=2.5.0" defer></script>
-  <script src="js/city_game.js?v=2.5.0" defer></script>
-  <script src="js/main.js?v=2.5.0" defer></script>
+  <script src="js/config.js?v=2.6.0" defer></script>
+  <script src="js/assets.js?v=2.6.0" defer></script>
+  <script src="js/vehicles.js?v=2.6.0" defer></script>
+  <script src="js/showroom.js?v=2.6.0" defer></script>
+  <script src="js/audio.js?v=2.6.0" defer></script>
+  <script src="js/motion.js?v=2.6.0" defer></script>
+  <script src="js/game.js?v=2.6.0" defer></script>
+  <script src="js/city_game.js?v=2.6.0" defer></script>
+  <script src="js/main.js?v=2.6.0" defer></script>
 </head>
 <body>
   <!-- 3D 게임 캔버스 컨테이너 -->
@@ -47,7 +48,7 @@
     </div>
     <div class="hud-actions">
       <span id="hud-fps-tag" class="hud-fps-tag">60 FPS</span>
-      <span id="hud-version-tag" class="hud-version-tag">v2.5.0</span>
+      <span id="hud-version-tag" class="hud-version-tag">v2.6.0</span>
       <button id="btn-music-picker" class="music-picker-btn" title="마실뮤직·배경음악 선곡 (단축키 M)">🎧 <span id="hud-music-title">선곡</span></button>
       <button id="btn-music-next" class="icon-btn" title="다음 곡으로 전환 (단축키 N)">⏭</button>
       <button id="btn-lka" class="icon-btn" title="차선 이탈 방지 & 회전 보조 켜기/끄기">🛣️</button>
@@ -167,11 +168,11 @@
     <div class="modal-card">
       <div class="modal-top-badges">
         <div class="badge">MOTION CAPTURE 3D</div>
-        <div id="start-version-badge" class="version-pill">v2.5.0</div>
+        <div id="start-version-badge" class="version-pill">v2.6.0</div>
         <div id="mobile-mode-badge" class="mobile-pill hidden">📱 모바일 고속</div>
       </div>
       <h1>MOTION DRIVER 1</h1>
-      <div id="start-build-meta" class="build-meta">v2.5.0 · 럭셔리카 5종·오토바이 2종 차고 선택 · 주행 중심 신호 주기 · 마실뮤직</div>
+      <div id="start-build-meta" class="build-meta">v2.6.0 · 360° 3D 차고 쇼룸 · 럭셔리카 5종·오토바이 2종 · 주행 중심 신호</div>
       <p class="subtitle">끝없이 이어지는 무한 도심 사거리와 4.8km 곡선 고속도로를 모션캡쳐·터치·자이로로 주행하세요.</p>
 
       <div class="settings-grid">
@@ -185,10 +186,13 @@
         <div class="setting-group vehicle-setting-group">
           <div class="vehicle-label-row">
             <label for="select-vehicle-id">차종 선택</label>
-            <div id="vehicle-filter-tabs" class="vehicle-filter-tabs" role="tablist" aria-label="차종 분류">
-              <button type="button" class="vehicle-tab-btn active" data-filter="all">전체 7</button>
-              <button type="button" class="vehicle-tab-btn" data-filter="luxury">🚘 럭셔리카 5</button>
-              <button type="button" class="vehicle-tab-btn" data-filter="motorcycle">🏍️ 오토바이 2</button>
+            <div class="vehicle-header-controls">
+              <div id="vehicle-filter-tabs" class="vehicle-filter-tabs" role="tablist" aria-label="차종 분류">
+                <button type="button" class="vehicle-tab-btn active" data-filter="all">전체 7</button>
+                <button type="button" class="vehicle-tab-btn" data-filter="luxury">🚘 럭셔리카 5</button>
+                <button type="button" class="vehicle-tab-btn" data-filter="motorcycle">🏍️ 오토바이 2</button>
+              </div>
+              <button id="btn-open-showroom" class="showroom-open-btn" type="button" title="360° 회전하며 차종 디자인 감상">🔄 3D 쇼룸</button>
             </div>
           </div>
           <select id="select-vehicle-id" class="hidden" aria-label="차종 선택">
@@ -348,6 +352,61 @@
 
       <div class="manual-footer">
         <button id="btn-manual-confirm" class="primary-btn" type="button">확인 (닫기)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 360° 3D 차고 쇼룸 오버레이 -->
+  <div id="showroom-overlay" class="overlay showroom-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="showroom-title">
+    <div class="showroom-shell">
+      <div class="showroom-topbar">
+        <div class="showroom-title-wrap">
+          <span class="badge">3D GARAGE SHOWROOM</span>
+          <h2 id="showroom-title">차량 360° 디자인 감상</h2>
+        </div>
+        <div class="showroom-top-controls">
+          <button id="btn-showroom-autorot" class="music-ctrl-btn active" type="button">🔄 자동회전 ON</button>
+          <button id="btn-showroom-zoom-in" class="music-ctrl-btn" type="button" title="확대">＋ 확대</button>
+          <button id="btn-showroom-zoom-out" class="music-ctrl-btn" type="button" title="축소">－ 축소</button>
+          <button id="btn-showroom-reset" class="music-ctrl-btn" type="button" title="기본 각도">↺ 초기화</button>
+          <button id="btn-showroom-close" class="music-close-btn" type="button" title="닫기 (Esc)">✕</button>
+        </div>
+      </div>
+
+      <div class="showroom-stage-wrap">
+        <div id="showroom-stage" class="showroom-stage" aria-label="360도 3D 차량 쇼룸 무대"></div>
+        <div class="showroom-drag-hint">마우스 드래그 · 손가락 스와이프로 360° 회전 / 휠·핀치로 확대·축소</div>
+      </div>
+
+      <div class="showroom-bottom">
+        <div class="showroom-info-row">
+          <div class="showroom-info-main">
+            <div class="showroom-name-line">
+              <strong id="showroom-vehicle-name">시그니처 GT 쿠페</strong>
+              <span id="showroom-vehicle-badge" class="version-pill">럭셔리카</span>
+            </div>
+            <div id="showroom-vehicle-desc" class="showroom-vehicle-desc">균형 잡힌 럭셔리 스포츠 쿠페</div>
+          </div>
+          <div class="showroom-stats">
+            <div class="stat-row">
+              <span>가속력</span>
+              <div class="stat-track"><div id="sr-bar-accel" class="stat-fill"></div></div>
+            </div>
+            <div class="stat-row">
+              <span>최고속</span>
+              <div class="stat-track"><div id="sr-bar-speed" class="stat-fill"></div></div>
+            </div>
+            <div class="stat-row">
+              <span>핸들링</span>
+              <div class="stat-track"><div id="sr-bar-steer" class="stat-fill"></div></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="showroom-select-bar">
+          <div id="showroom-picker-grid" class="vehicle-picker-grid showroom-picker-grid" role="listbox" aria-label="쇼룸 차종 목록"></div>
+          <button id="btn-showroom-apply" class="primary-btn showroom-apply-btn" type="button">✅ 이 차종 선택 완료</button>
+        </div>
       </div>
     </div>
   </div>

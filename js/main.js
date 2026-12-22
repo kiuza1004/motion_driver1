@@ -59,6 +59,22 @@
       vehicleFilterTabs: document.getElementById('vehicle-filter-tabs'),
       vehiclePickerGrid: document.getElementById('vehicle-picker-grid'),
       vehicleSpecDesc: document.getElementById('vehicle-spec-desc'),
+      btnOpenShowroom: document.getElementById('btn-open-showroom'),
+      showroomOverlay: document.getElementById('showroom-overlay'),
+      showroomStage: document.getElementById('showroom-stage'),
+      showroomPickerGrid: document.getElementById('showroom-picker-grid'),
+      showroomVehicleName: document.getElementById('showroom-vehicle-name'),
+      showroomVehicleBadge: document.getElementById('showroom-vehicle-badge'),
+      showroomVehicleDesc: document.getElementById('showroom-vehicle-desc'),
+      srBarAccel: document.getElementById('sr-bar-accel'),
+      srBarSpeed: document.getElementById('sr-bar-speed'),
+      srBarSteer: document.getElementById('sr-bar-steer'),
+      btnShowroomAutorot: document.getElementById('btn-showroom-autorot'),
+      btnShowroomZoomIn: document.getElementById('btn-showroom-zoom-in'),
+      btnShowroomZoomOut: document.getElementById('btn-showroom-zoom-out'),
+      btnShowroomReset: document.getElementById('btn-showroom-reset'),
+      btnShowroomClose: document.getElementById('btn-showroom-close'),
+      btnShowroomApply: document.getElementById('btn-showroom-apply'),
       handModeSelect: document.getElementById('select-hand-mode'),
       accelModeGroup: document.getElementById('accel-mode-group'),
       accelModeSelect: document.getElementById('select-accel-mode'),
@@ -149,17 +165,13 @@
       global.VehicleBuilder ? global.VehicleBuilder.getVehicleMeta(selectedVehicleId).engineProfile : 'gt'
     );
 
-    function renderVehiclePicker() {
-      const catalog = global.VehicleBuilder ? global.VehicleBuilder.CATALOG : [];
-      if (!dom.vehiclePickerGrid || !catalog.length) return;
+    let showroom = null;
 
-      const filtered = vehicleFilter === 'all'
-        ? catalog
-        : catalog.filter((v) => v.category === vehicleFilter);
-
-      dom.vehiclePickerGrid.innerHTML = '';
+    function buildVehicleCardsInto(containerEl, list) {
+      if (!containerEl) return;
+      containerEl.innerHTML = '';
       const frag = document.createDocumentFragment();
-      filtered.forEach((v) => {
+      list.forEach((v) => {
         const card = document.createElement('button');
         card.type = 'button';
         card.className = 'vehicle-card' + (v.id === selectedVehicleId ? ' selected' : '');
@@ -189,16 +201,40 @@
         card.appendChild(title);
         frag.appendChild(card);
       });
-      dom.vehiclePickerGrid.appendChild(frag);
-      const selectedCard = dom.vehiclePickerGrid.querySelector('.vehicle-card.selected');
+      containerEl.appendChild(frag);
+      const selectedCard = containerEl.querySelector('.vehicle-card.selected');
       if (selectedCard && typeof selectedCard.scrollIntoView === 'function') {
         selectedCard.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       }
+    }
+
+    function syncShowroomMetaUi(meta) {
+      if (!meta || !global.VehicleBuilder) return;
+      const stats = global.VehicleBuilder.getVehicleStats(meta.id);
+      if (dom.showroomVehicleName) dom.showroomVehicleName.textContent = meta.name;
+      if (dom.showroomVehicleBadge) dom.showroomVehicleBadge.textContent = `${meta.categoryLabel} · ${meta.badge}`;
+      if (dom.showroomVehicleDesc) dom.showroomVehicleDesc.textContent = meta.desc;
+      if (dom.srBarAccel) dom.srBarAccel.style.width = `${stats.accel}%`;
+      if (dom.srBarSpeed) dom.srBarSpeed.style.width = `${stats.topSpeed}%`;
+      if (dom.srBarSteer) dom.srBarSteer.style.width = `${stats.handling}%`;
+    }
+
+    function renderVehiclePicker() {
+      const catalog = global.VehicleBuilder ? global.VehicleBuilder.CATALOG : [];
+      if (!catalog.length) return;
+
+      const filtered = vehicleFilter === 'all'
+        ? catalog
+        : catalog.filter((v) => v.category === vehicleFilter);
+
+      buildVehicleCardsInto(dom.vehiclePickerGrid, filtered);
+      buildVehicleCardsInto(dom.showroomPickerGrid, catalog);
 
       const meta = global.VehicleBuilder.getVehicleMeta(selectedVehicleId);
       if (dom.vehicleSpecDesc) {
         dom.vehicleSpecDesc.textContent = `${meta.name} (${meta.categoryLabel}) · ${meta.desc}`;
       }
+      syncShowroomMetaUi(meta);
     }
 
     function applySelectedVehicle(vehicleId) {
@@ -216,10 +252,69 @@
       if (game && typeof game.setVehicle === 'function') {
         game.setVehicle(selectedVehicleId);
       }
+      if (showroom && showroom.isOpen) {
+        showroom.setVehicle(selectedVehicleId);
+      }
       renderVehiclePicker();
     }
 
+    function openShowroomModal() {
+      if (!dom.showroomOverlay || !global.VehicleShowroom) return;
+      if (!showroom) {
+        showroom = new global.VehicleShowroom(dom.showroomStage, {
+          onVehicleChanged: (meta) => syncShowroomMetaUi(meta)
+        });
+      }
+      dom.showroomOverlay.classList.remove('hidden');
+      renderVehiclePicker();
+      showroom.open(selectedVehicleId);
+    }
+
+    function closeShowroomModal() {
+      if (showroom) showroom.close();
+      if (dom.showroomOverlay) dom.showroomOverlay.classList.add('hidden');
+    }
+
     renderVehiclePicker();
+    if (dom.btnOpenShowroom) {
+      dom.btnOpenShowroom.addEventListener('click', openShowroomModal);
+    }
+    if (dom.btnShowroomClose) {
+      dom.btnShowroomClose.addEventListener('click', closeShowroomModal);
+    }
+    if (dom.btnShowroomApply) {
+      dom.btnShowroomApply.addEventListener('click', () => {
+        applySelectedVehicle(selectedVehicleId);
+        closeShowroomModal();
+        const meta = global.VehicleBuilder ? global.VehicleBuilder.getVehicleMeta(selectedVehicleId) : null;
+        if (meta) showToast(`${meta.icon} ${meta.name} 선택 완료!`);
+      });
+    }
+    if (dom.btnShowroomAutorot) {
+      dom.btnShowroomAutorot.addEventListener('click', () => {
+        if (!showroom) return;
+        const next = !showroom.autoRotate;
+        showroom.setAutoRotate(next);
+        dom.btnShowroomAutorot.classList.toggle('active', next);
+        dom.btnShowroomAutorot.textContent = next ? '🔄 자동회전 ON' : '🔄 자동회전 OFF';
+      });
+    }
+    if (dom.btnShowroomZoomIn) {
+      dom.btnShowroomZoomIn.addEventListener('click', () => showroom && showroom.zoomBy(-0.65));
+    }
+    if (dom.btnShowroomZoomOut) {
+      dom.btnShowroomZoomOut.addEventListener('click', () => showroom && showroom.zoomBy(0.65));
+    }
+    if (dom.btnShowroomReset) {
+      dom.btnShowroomReset.addEventListener('click', () => showroom && showroom.resetView());
+    }
+    if (dom.showroomPickerGrid) {
+      dom.showroomPickerGrid.addEventListener('click', (e) => {
+        const card = e.target.closest('.vehicle-card');
+        if (!card || !card.dataset.vehicleId) return;
+        applySelectedVehicle(card.dataset.vehicleId);
+      });
+    }
     if (dom.vehicleFilterTabs) {
       dom.vehicleFilterTabs.addEventListener('click', (e) => {
         const btn = e.target.closest('.vehicle-tab-btn');
@@ -245,7 +340,7 @@
     }
 
     // 버전 표시 및 모바일 기본 세팅 동기화
-    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.5.0';
+    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.6.0';
     const buildLabel = global.GAME_CONFIG.BUILD_LABEL || '';
     if (dom.hudVersionTag) dom.hudVersionTag.textContent = appVer;
     if (dom.startVersionBadge) dom.startVersionBadge.textContent = appVer;
@@ -667,6 +762,10 @@
       }
 
       if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (e.code === 'Escape' && dom.showroomOverlay && !dom.showroomOverlay.classList.contains('hidden')) {
+          closeShowroomModal();
+          return;
+        }
         if (e.code === 'Escape' && dom.manualOverlay && !dom.manualOverlay.classList.contains('hidden')) {
           toggleManualModal(false);
           return;

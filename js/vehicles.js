@@ -175,6 +175,16 @@
     return VEHICLE_MAP[id] || VEHICLE_CATALOG[0];
   }
 
+  function getVehicleStats(id) {
+    const m = getVehicleMeta(id);
+    const clampPct = (v) => Math.max(25, Math.min(100, Math.round(v)));
+    return {
+      accel: clampPct(((m.accelMult - 0.85) / 0.4) * 55 + 45),
+      topSpeed: clampPct(((m.maxSpeedMult - 0.9) / 0.28) * 55 + 45),
+      handling: clampPct(((m.steerMult - 0.88) / 0.28) * 55 + 45)
+    };
+  }
+
   function makeMat(THREE, isLightweight, color, opts) {
     const o = opts || {};
     if (isLightweight) {
@@ -629,7 +639,28 @@
     };
 
     const builder = BUILDERS[meta.id] || buildGtCoupe;
-    builder(THREE, root, ctx);
+    const assets = global.AssetManager;
+    if (meta.id !== 'luxury_gt' && assets && typeof assets.hasModel === 'function' && assets.hasModel(meta.id)) {
+      const extModel = assets.cloneModel(meta.id);
+      if (extModel) {
+        root.add(extModel);
+        if (meta.isMoto) {
+          addBox(THREE, root, 0.22, 0.09, 0.06, brakeLightMat, 0, 0.86, 0.96);
+          addBox(THREE, root, 0.09, 0.08, 0.06, leftBlinkerMat, -0.2, 0.82, 0.94);
+          addBox(THREE, root, 0.09, 0.08, 0.06, rightBlinkerMat, 0.2, 0.82, 0.94);
+        } else {
+          [-0.58, 0.58].forEach((x) => {
+            addBox(THREE, root, 0.36, 0.14, 0.08, brakeLightMat, x, 0.68, 2.12);
+          });
+          addBox(THREE, root, 0.18, 0.14, 0.09, leftBlinkerMat, -0.84, 0.68, 2.12);
+          addBox(THREE, root, 0.18, 0.14, 0.09, rightBlinkerMat, 0.84, 0.68, 2.12);
+        }
+      } else {
+        builder(THREE, root, ctx);
+      }
+    } else {
+      builder(THREE, root, ctx);
+    }
 
     return {
       root,
@@ -645,6 +676,7 @@
   global.VehicleBuilder = {
     CATALOG: VEHICLE_CATALOG,
     getVehicleMeta,
+    getVehicleStats,
     buildPlayerVehicle
   };
 })(window);
