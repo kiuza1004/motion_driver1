@@ -65,6 +65,10 @@
       sensitivityValue: document.getElementById('sensitivity-value'),
 
       btnStart: document.getElementById('btn-start'),
+      btnOpenMusicStart: document.getElementById('btn-open-music-start'),
+      btnMusicPicker: document.getElementById('btn-music-picker'),
+      hudMusicTitle: document.getElementById('hud-music-title'),
+      btnMusicNext: document.getElementById('btn-music-next'),
       btnLka: document.getElementById('btn-lka'),
       btnToggleMap: document.getElementById('btn-toggle-map'),
       btnToggleCam: document.getElementById('btn-toggle-cam'),
@@ -76,6 +80,17 @@
       btnQuit: document.getElementById('btn-quit'),
       btnRestart: document.getElementById('btn-restart'),
       btnMenu: document.getElementById('btn-menu'),
+
+      musicDrawer: document.getElementById('music-drawer'),
+      musicCountBadge: document.getElementById('music-count-badge'),
+      btnMusicClose: document.getElementById('btn-music-close'),
+      musicNowPlaying: document.getElementById('music-now-playing'),
+      btnMusicPrev: document.getElementById('btn-music-prev'),
+      btnMusicShuffle: document.getElementById('btn-music-shuffle'),
+      btnMusicDrawerNext: document.getElementById('btn-music-drawer-next'),
+      btnMusicDefault: document.getElementById('btn-music-default'),
+      inputMusicSearch: document.getElementById('input-music-search'),
+      musicTrackList: document.getElementById('music-track-list'),
 
       touchControls: document.getElementById('touch-controls'),
       touchSteerPad: document.getElementById('touch-steer-pad'),
@@ -92,7 +107,12 @@
     };
 
     const isMobile = Boolean(global.GAME_CONFIG.IS_MOBILE);
-    const sound = new global.SoundManager();
+    let musicDrawerOpen = false;
+    let lastRenderedPlaylistSig = '';
+    const sound = new global.SoundManager({
+      onStateChange: () => syncMusicUi(),
+      onError: (msg) => showToast(msg)
+    });
     let toastTimer = null;
     let activeCourse = null;
     let game = null;
@@ -101,7 +121,7 @@
     let lkaEnabled = true;
 
     // 버전 표시 및 모바일 기본 세팅 동기화
-    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.2.0';
+    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.3.0';
     const buildLabel = global.GAME_CONFIG.BUILD_LABEL || '';
     if (dom.hudVersionTag) dom.hudVersionTag.textContent = appVer;
     if (dom.startVersionBadge) dom.startVersionBadge.textContent = appVer;
@@ -467,11 +487,29 @@
     }
 
     global.addEventListener('keydown', (e) => {
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
+        if (e.code === 'Escape') {
+          toggleMusicDrawer(false);
+          e.target.blur();
+        }
+        return;
+      }
+
       if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
       if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
       if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.up = true;
       if (e.code === 'ArrowDown' || e.code === 'KeyS') keys.down = true;
       if (e.code === 'KeyR') keys.reverse = true;
+
+      if (e.code === 'KeyM') {
+        toggleMusicDrawer();
+        return;
+      }
+
+      if (e.code === 'KeyN') {
+        handleNextMusicClick();
+        return;
+      }
 
       if (e.code === 'KeyC' && game && game.state === 'PLAYING') {
         if (dom.handModeSelect.value === 'one_hand') {
@@ -481,6 +519,10 @@
       }
 
       if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (e.code === 'Escape' && musicDrawerOpen) {
+          toggleMusicDrawer(false);
+          return;
+        }
         if (game && game.state === 'PLAYING') {
           pauseGame();
         } else if (game && game.state === 'PAUSED') {
@@ -490,6 +532,9 @@
     });
 
     global.addEventListener('keyup', (e) => {
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
+        return;
+      }
       if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
       if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
       if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.up = false;
@@ -625,6 +670,185 @@
       showToast(enabled ? '배경음악 켜짐' : '배경음악 꺼짐');
     });
 
+    function renderMusicTrackList(forceRebuild) {
+      if (!dom.musicTrackList) return;
+      const ms = sound.getMusicState();
+      const songs = sound.getMasilSongs();
+      const query = (dom.inputMusicSearch ? dom.inputMusicSearch.value : '').trim().toLowerCase();
+      const sig = `${ms.masilStatus}|${songs.length}|${query}`;
+
+      if (forceRebuild || sig !== lastRenderedPlaylistSig) {
+        lastRenderedPlaylistSig = sig;
+        dom.musicTrackList.innerHTML = '';
+
+        if (ms.masilStatus === 'loading' && songs.length === 0) {
+          dom.musicTrackList.innerHTML = '<div class="music-empty">마실뮤직 곡 목록을 불러오는 중입니다...</div>';
+          return;
+        }
+        if (ms.masilStatus === 'error' && songs.length === 0) {
+          dom.musicTrackList.innerHTML = '<div class="music-empty">곡 목록을 불러오지 못했습니다. (기본 BGM 사용 가능)</div>';
+          return;
+        }
+
+        const filtered = query
+          ? songs.filter((s) => s.title.toLowerCase().includes(query))
+          : songs;
+
+        if (filtered.length === 0) {
+          dom.musicTrackList.innerHTML = '<div class="music-empty">검색 결과에 맞는 곡이 없습니다.</div>';
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        filtered.forEach((song) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'music-track-item';
+          btn.dataset.idx = String(song.index);
+          if (ms.sourceMode === 'masil' && ms.masilIndex === song.index) {
+            btn.classList.add('active');
+          }
+
+          const numSpan = document.createElement('span');
+          numSpan.className = 'music-track-num';
+          numSpan.textContent = String(song.index + 1).padStart(2, '0');
+
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'music-track-name';
+          nameSpan.textContent = song.title;
+
+          btn.appendChild(numSpan);
+          btn.appendChild(nameSpan);
+          frag.appendChild(btn);
+        });
+        dom.musicTrackList.appendChild(frag);
+        return;
+      }
+
+      // 리스트 구조가 같을 때는 활성 곡 클래스만 가볍게 토글
+      const items = dom.musicTrackList.querySelectorAll('.music-track-item');
+      for (let i = 0; i < items.length; i += 1) {
+        const idx = Number(items[i].dataset.idx);
+        items[i].classList.toggle('active', ms.sourceMode === 'masil' && ms.masilIndex === idx);
+      }
+    }
+
+    function syncMusicUi() {
+      const ms = sound.getMusicState();
+      if (dom.btnBgm) {
+        dom.btnBgm.classList.toggle('off', !ms.bgmEnabled);
+      }
+      if (dom.musicNowPlaying) {
+        dom.musicNowPlaying.textContent = `현재 재생: ${ms.trackTitle}`;
+      }
+      if (dom.hudMusicTitle) {
+        dom.hudMusicTitle.textContent = ms.sourceMode === 'masil' ? ms.shortTitle : '선곡';
+      }
+      if (dom.btnMusicPicker) {
+        dom.btnMusicPicker.classList.toggle('masil-active', ms.sourceMode === 'masil');
+      }
+      if (dom.btnMusicShuffle) {
+        dom.btnMusicShuffle.classList.toggle('active', ms.masilShuffle);
+        dom.btnMusicShuffle.textContent = ms.masilShuffle ? '🔀 랜덤' : '🔀 순차';
+      }
+      if (dom.btnMusicDefault) {
+        dom.btnMusicDefault.classList.toggle('active', ms.sourceMode === 'auto');
+      }
+      if (dom.musicCountBadge) {
+        if (ms.masilStatus === 'ready') {
+          dom.musicCountBadge.textContent = `${ms.playlistCount}곡`;
+        } else if (ms.masilStatus === 'loading') {
+          dom.musicCountBadge.textContent = '불러오는 중';
+        } else if (ms.masilStatus === 'error') {
+          dom.musicCountBadge.textContent = '연결 오류';
+        } else {
+          dom.musicCountBadge.textContent = '대기';
+        }
+      }
+      if (dom.btnOpenMusicStart) {
+        dom.btnOpenMusicStart.textContent = ms.sourceMode === 'masil'
+          ? `🎧 ${ms.shortTitle}`
+          : (ms.playlistCount > 0 ? `🎧 마실뮤직 (${ms.playlistCount}곡)` : '🎧 마실뮤직 선곡');
+      }
+      renderMusicTrackList(false);
+    }
+
+    function toggleMusicDrawer(forceOpen) {
+      if (!dom.musicDrawer) return;
+      musicDrawerOpen = typeof forceOpen === 'boolean' ? forceOpen : !musicDrawerOpen;
+      dom.musicDrawer.classList.toggle('hidden', !musicDrawerOpen);
+      if (musicDrawerOpen && sound.masilStatus !== 'ready') {
+        sound.loadMasilPlaylist(sound.masilStatus === 'error');
+      }
+      syncMusicUi();
+    }
+
+    function handleNextMusicClick() {
+      sound.init();
+      const songs = sound.getMasilSongs();
+      if (!songs.length) {
+        toggleMusicDrawer(true);
+        showToast('마실뮤직 곡 목록을 불러오는 중입니다');
+        return;
+      }
+      const next = sound.nextMasilTrack();
+      if (next) showToast(`⏭ ${next.title}`);
+    }
+
+    if (dom.btnMusicPicker) {
+      dom.btnMusicPicker.addEventListener('click', () => toggleMusicDrawer());
+    }
+    if (dom.btnOpenMusicStart) {
+      dom.btnOpenMusicStart.addEventListener('click', () => toggleMusicDrawer());
+    }
+    if (dom.btnMusicClose) {
+      dom.btnMusicClose.addEventListener('click', () => toggleMusicDrawer(false));
+    }
+    if (dom.btnMusicNext) {
+      dom.btnMusicNext.addEventListener('click', handleNextMusicClick);
+    }
+    if (dom.btnMusicDrawerNext) {
+      dom.btnMusicDrawerNext.addEventListener('click', handleNextMusicClick);
+    }
+    if (dom.btnMusicPrev) {
+      dom.btnMusicPrev.addEventListener('click', () => {
+        sound.init();
+        const prev = sound.prevMasilTrack();
+        if (prev) showToast(`⏮ ${prev.title}`);
+      });
+    }
+    if (dom.btnMusicShuffle) {
+      dom.btnMusicShuffle.addEventListener('click', () => {
+        const sh = sound.toggleShuffle();
+        showToast(sh ? '🔀 랜덤 연속 재생' : '🔀 순차 연속 재생');
+      });
+    }
+    if (dom.btnMusicDefault) {
+      dom.btnMusicDefault.addEventListener('click', () => {
+        sound.selectDefaultCourseBgm();
+        showToast('📻 기본 코스 배경음악으로 전환했습니다');
+      });
+    }
+    if (dom.inputMusicSearch) {
+      dom.inputMusicSearch.addEventListener('input', () => renderMusicTrackList(true));
+    }
+    if (dom.musicTrackList) {
+      dom.musicTrackList.addEventListener('click', (e) => {
+        const btn = e.target.closest('.music-track-item');
+        if (!btn) return;
+        const idx = Number(btn.dataset.idx);
+        const songs = sound.getMasilSongs();
+        if (sound.selectMasilTrack(idx) && songs[idx]) {
+          showToast(`🎧 ${songs[idx].title}`);
+        }
+      });
+    }
+
+    // 백그라운드에서 마실뮤직 목록 미리 불러오기 (초기 3D 로딩 비차단)
+    setTimeout(() => {
+      sound.loadMasilPlaylist(false);
+    }, 600);
+
     dom.btnMute.addEventListener('click', () => {
       sound.init();
       const muted = sound.toggleMute();
@@ -664,6 +888,7 @@
       Object.keys(touchState).forEach((k) => { touchState[k] = false; });
       document.body.classList.remove('has-touch-controls');
       if (game) game.returnToMenu();
+      toggleMusicDrawer(false);
       sound.updateEngine(0, false);
       sound.startBgm('menu');
 

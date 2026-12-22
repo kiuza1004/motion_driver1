@@ -8,6 +8,16 @@
     rest: 'assets/audio/rest_bgm.mp3'
   };
 
+  const BGM_COURSE_LABELS = {
+    menu: '기본 BGM · 메인 테마',
+    city: '기본 BGM · 도심 주행',
+    highway: '기본 BGM · 고속도로',
+    rest: '기본 BGM · 쉼터·휴게소'
+  };
+
+  const MASIL_BASE_URL = 'https://kiuza1004.github.io/masil-music/';
+  const MASIL_CATALOG_URL = `${MASIL_BASE_URL}songs.json`;
+
   // MP3 로드 실패 시 폴백용 Web Audio 합성 코드 진행
   const CITY_PROGRESSION = [
     { bass: 130.81, chord: [261.63, 329.63, 392.00, 493.88], melody: [523.25, 0, 659.25, 587.33] },
@@ -24,10 +34,11 @@
   ];
 
   /**
-   * MP3 배경음악(구간별 부드러운 크로스페이드) + Web Audio 엔진음/효과음 통합 매니저 (비용 0원)
+   * MP3 배경음악(코스별 기본 BGM + Masil Music 스트리밍 선택/연속재생) + Web Audio 엔진/효과음 매니저 (비용 0원)
    */
   class SoundManager {
-    constructor() {
+    constructor(callbacks) {
+      this.callbacks = callbacks || {};
       this.ctx = null;
       this.engineOsc = null;
       this.engineGain = null;
@@ -37,7 +48,18 @@
       this.bgmEnabled = true;
       this.bgmPlaying = false;
       this.activeTrackKey = null;
+      this.courseTrackKey = 'city';
       this.bgmTargetVolume = 0.42;
+
+      // 음악 소스 모드 ('auto': 기본 코스 BGM | 'masil': 마실뮤직 선택 곡)
+      this.sourceMode = 'auto';
+      this.masilSongs = [];
+      this.masilStatus = 'idle'; // 'idle' | 'loading' | 'ready' | 'error'
+      this.masilIndex = -1;
+      this.masilShuffle = false;
+      this.masilAudio = null;
+      this.masilLoadedSrc = '';
+      this.masilErrorCount = 0;
 
       // HTML5 MP3 오디오 트랙 및 크로스페이드 상태
       this.tracks = {};
@@ -51,6 +73,17 @@
       this.initialized = false;
 
       this._initMp3Tracks();
+      this._initMasilAudio();
+    }
+
+    setCallbacks(callbacks) {
+      this.callbacks = callbacks || {};
+    }
+
+    _notifyState() {
+      if (typeof this.callbacks.onStateChange === 'function') {
+        this.callbacks.onStateChange(this.getMusicState());
+      }
     }
 
     _initMp3Tracks() {
@@ -64,13 +97,187 @@
         audio.volume = 0;
         audio.addEventListener('error', () => {
           this.trackFailed[key] = true;
-          if (this.activeTrackKey === key && this.bgmPlaying) {
+          if (this.sourceMode === 'auto' && this.activeTrackKey === key && this.bgmPlaying) {
             this._startFallbackSynth(key);
           }
         });
         this.tracks[key] = audio;
         this.trackFailed[key] = false;
       });
+    }
+
+    _initMasilAudio() {
+      if (typeof global.Audio !== 'function') return;
+      const audio = new global.Audio();
+      audio.preload = 'none';
+      audio.loop = false;
+      audio.volume = 0;
+
+      audio.addEventListener('ended', () => {
+        if (this.sourceMode === 'masil' && this.bgmPlaying && this.bgmEnabled) {
+          this.nextMasilTrack();
+        }
+      });
+
+      audio.addEventListener('error', () => {
+        if (!this.masilLoadedSrc || this.sourceMode !== 'masil') return;
+        this.masilErrorCount += 1;
+        if (typeof this.callbacks.onError === 'function') {
+          this.callbacks.onError('선택한 마실뮤직 곡을 불러오지 못해 다음 곡으로 전환합니다.');
+        }
+        if (this.masilSongs.length > 1 && this.masilErrorCount < 2) {
+          this.nextMasilTrack();
+        } else {
+          this.selectDefaultCourseBgm();
+        }
+      });
+
+      this.masilAudio = audio;
+    }
+
+    async loadMasilPlaylist(forceRefresh) {
+      if (this.masilStatus === 'ready' && this.masilSongs.length > 0 && !forceRefresh) {
+        return this.masilSongs;
+      }
+      if (typeof global.fetch !== 'function') {
+        this.masilStatus = 'error';
+        this._notifyState();
+        return [];
+      }
+
+      this.masilStatus = 'loading';
+      this._notifyState();
+
+      try {
+        const res = await global.fetch(MASIL_CATALOG_URL, { cache: 'no-cache' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const rawList = Array.isArray(data && data.songs) ? data.songs : [];
+
+        this.masilSongs = rawList
+          .filter((s) => s && (s.url || s.file))
+          .map((s, idx) => ({
+            index: idx,
+            id: s.id || `masil_${idx}`,
+            title: s.title || s.file || `트랙 ${idx + 1}`,
+            url: new URL(s.url || s.file, MASIL_BASE_URL).href,
+            bytes: Number(s.bytes) || 0
+          }));
+
+        this.masilStatus = this.masilSongs.length > 0 ? 'ready' : 'error';
+      } catch (err) {
+        this.masilStatus = 'error';
+      }
+
+      this._notifyState();
+      return this.masilSongs;
+    }
+
+    getMasilSongs() {
+      return this.masilSongs;
+    }
+
+    getMusicState() {
+      const song = this.sourceMode === 'masil' && this.masilIndex >= 0
+        ? this.masilSongs[this.masilIndex] || null
+        : null;
+      const trackTitle = song
+        ? song.title
+        : (BGM_COURSE_LABELS[this.courseTrackKey] || '기본 BGM');
+
+      return {
+        bgmEnabled: this.bgmEnabled,
+        muted: this.muted,
+        bgmPlaying: this.bgmPlaying,
+        sourceMode: this.sourceMode,
+        masilStatus: this.masilStatus,
+        masilIndex: this.masilIndex,
+        masilShuffle: this.masilShuffle,
+        playlistCount: this.masilSongs.length,
+        trackTitle,
+        shortTitle: song ? song.title.replace(/\s*\(\d{4}-\d{2}-\d{2}[^)]*\)\s*$/, '').trim() : '기본BGM'
+      };
+    }
+
+    selectDefaultCourseBgm() {
+      this.sourceMode = 'auto';
+      this.masilErrorCount = 0;
+      const targetKey = this.courseTrackKey || 'city';
+      this.bgmEnabled = true;
+      this.bgmPlaying = true;
+      this.activeTrackKey = targetKey;
+      if (this.tracks[targetKey] && !this.trackFailed[targetKey]) {
+        this._stopFallbackSynth();
+        this._ensureTrackPlaying(targetKey);
+      } else {
+        this._startFallbackSynth(targetKey);
+      }
+      this._syncGains();
+      this._notifyState();
+    }
+
+    selectMasilTrack(index) {
+      if (!this.masilSongs.length) return false;
+      const safeIdx = ((index % this.masilSongs.length) + this.masilSongs.length) % this.masilSongs.length;
+      const song = this.masilSongs[safeIdx];
+      if (!song) return false;
+
+      this.init();
+      this.sourceMode = 'masil';
+      this.masilIndex = safeIdx;
+      this.masilErrorCount = 0;
+      this.bgmEnabled = true;
+      this.bgmPlaying = true;
+      this._stopFallbackSynth();
+
+      if (this.masilAudio) {
+        if (this.masilLoadedSrc !== song.url) {
+          this.masilLoadedSrc = song.url;
+          this.masilAudio.src = song.url;
+          this.masilAudio.currentTime = 0;
+        }
+        this._ensureMasilPlaying();
+      }
+      this._syncGains();
+      this._notifyState();
+      return true;
+    }
+
+    nextMasilTrack() {
+      if (!this.masilSongs.length) return null;
+      let nextIdx;
+      if (this.masilShuffle && this.masilSongs.length > 1) {
+        do {
+          nextIdx = Math.floor(Math.random() * this.masilSongs.length);
+        } while (nextIdx === this.masilIndex);
+      } else {
+        nextIdx = (this.masilIndex + 1) % this.masilSongs.length;
+      }
+      this.selectMasilTrack(nextIdx);
+      return this.masilSongs[this.masilIndex] || null;
+    }
+
+    prevMasilTrack() {
+      if (!this.masilSongs.length) return null;
+      const prevIdx = this.masilIndex <= 0 ? this.masilSongs.length - 1 : this.masilIndex - 1;
+      this.selectMasilTrack(prevIdx);
+      return this.masilSongs[this.masilIndex] || null;
+    }
+
+    toggleShuffle() {
+      this.masilShuffle = !this.masilShuffle;
+      this._notifyState();
+      return this.masilShuffle;
+    }
+
+    _ensureMasilPlaying() {
+      if (!this.masilAudio || !this.masilLoadedSrc || this.muted || !this.bgmEnabled) return;
+      if (this.masilAudio.paused) {
+        const p = this.masilAudio.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {});
+        }
+      }
     }
 
     init() {
@@ -132,10 +339,15 @@
 
     toggleBgm() {
       this.bgmEnabled = !this.bgmEnabled;
-      if (this.bgmEnabled && this.bgmPlaying && this.activeTrackKey) {
-        this._ensureTrackPlaying(this.activeTrackKey);
+      if (this.bgmEnabled && this.bgmPlaying) {
+        if (this.sourceMode === 'masil') {
+          this._ensureMasilPlaying();
+        } else if (this.activeTrackKey) {
+          this._ensureTrackPlaying(this.activeTrackKey);
+        }
       }
       this._syncGains();
+      this._notifyState();
       return this.bgmEnabled;
     }
 
@@ -157,12 +369,26 @@
     startBgm(trackKey) {
       this.init();
       const key = BGM_TRACK_PATHS[trackKey] ? trackKey : 'city';
+      this.courseTrackKey = key;
       this.bgmPlaying = true;
+      if (this.sourceMode === 'masil' && this.masilIndex >= 0) {
+        this._stopFallbackSynth();
+        this._ensureMasilPlaying();
+        this._syncGains();
+        this._notifyState();
+        return;
+      }
       this.setBgmTrack(key);
     }
 
     setBgmTrack(trackKey) {
       const key = BGM_TRACK_PATHS[trackKey] ? trackKey : 'city';
+      this.courseTrackKey = key;
+      if (this.sourceMode === 'masil' && this.masilIndex >= 0) {
+        // 마실뮤직 감상 중에는 코스 구간이 바뀌어도 선택 곡을 끊지 않고 유지
+        this._notifyState();
+        return;
+      }
       if (this.activeTrackKey === key && this.bgmPlaying) {
         this._ensureTrackPlaying(key);
         this._syncGains();
@@ -179,6 +405,7 @@
         this._startFallbackSynth(key);
       }
       this._syncGains();
+      this._notifyState();
     }
 
     _ensureTrackPlaying(key) {
@@ -216,9 +443,13 @@
       const shouldPlayAudio = this.bgmPlaying && this.bgmEnabled && !this.muted && !this.fallbackSynthActive;
 
       Object.entries(this.tracks).forEach(([key, audio]) => {
-        const target = shouldPlayAudio && key === this.activeTrackKey && !this.trackFailed[key]
-          ? this.bgmTargetVolume
-          : 0;
+        const target =
+          shouldPlayAudio &&
+          this.sourceMode === 'auto' &&
+          key === this.activeTrackKey &&
+          !this.trackFailed[key]
+            ? this.bgmTargetVolume
+            : 0;
 
         if (target > 0 && audio.paused) {
           this._ensureTrackPlaying(key);
@@ -235,6 +466,28 @@
           anyMoving = true;
         }
       });
+
+      if (this.masilAudio) {
+        const masilTarget =
+          this.bgmPlaying && this.bgmEnabled && !this.muted && this.sourceMode === 'masil' && this.masilIndex >= 0
+            ? this.bgmTargetVolume
+            : 0;
+
+        if (masilTarget > 0 && this.masilAudio.paused) {
+          this._ensureMasilPlaying();
+        }
+
+        const mDiff = masilTarget - this.masilAudio.volume;
+        if (Math.abs(mDiff) <= step) {
+          this.masilAudio.volume = masilTarget;
+          if (masilTarget === 0 && !this.masilAudio.paused) {
+            this.masilAudio.pause();
+          }
+        } else {
+          this.masilAudio.volume = Math.max(0, Math.min(1, this.masilAudio.volume + Math.sign(mDiff) * step));
+          anyMoving = true;
+        }
+      }
 
       if (!anyMoving) {
         clearInterval(this.fadeTimerId);

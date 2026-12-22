@@ -9,8 +9,8 @@
    * 게임 물리, 모션캡쳐 보정, 도로 규격 상수 모음
    */
   const GAME_CONFIG = {
-    APP_VERSION: 'v2.2.0',
-    BUILD_LABEL: 'PC·모바일 60FPS 쾌적 최적화 · 무한 순환 도심 · 30m 넓은 4차선',
+    APP_VERSION: 'v2.3.0',
+    BUILD_LABEL: '주행 중 마실뮤직 선곡·연속재생 · PC/모바일 60FPS · 무한 순환 도심',
     IS_MOBILE: Boolean(isMobileDevice),
 
     // 고속도로 규격 및 물리 (4.8km 장거리 곡선·쉼터·휴게소 코스)

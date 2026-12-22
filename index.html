@@ -3,21 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>Motion Driver 1 (v2.2.0) - 모션캡쳐 3D 드라이브 게임</title>
-  <link rel="stylesheet" href="css/style.css?v=2.2.0" />
+  <title>Motion Driver 1 (v2.3.0) - 모션캡쳐 3D 드라이브 게임</title>
+  <link rel="stylesheet" href="css/style.css?v=2.3.0" />
 
   <!-- 하위 호환성과 안정성이 검증된 오픈소스 라이브러리 (비용 0원) -->
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js" crossorigin="anonymous" defer></script>
 
-  <script src="js/config.js?v=2.2.0" defer></script>
-  <script src="js/assets.js?v=2.2.0" defer></script>
-  <script src="js/audio.js?v=2.2.0" defer></script>
-  <script src="js/motion.js?v=2.2.0" defer></script>
-  <script src="js/game.js?v=2.2.0" defer></script>
-  <script src="js/city_game.js?v=2.2.0" defer></script>
-  <script src="js/main.js?v=2.2.0" defer></script>
+  <script src="js/config.js?v=2.3.0" defer></script>
+  <script src="js/assets.js?v=2.3.0" defer></script>
+  <script src="js/audio.js?v=2.3.0" defer></script>
+  <script src="js/motion.js?v=2.3.0" defer></script>
+  <script src="js/game.js?v=2.3.0" defer></script>
+  <script src="js/city_game.js?v=2.3.0" defer></script>
+  <script src="js/main.js?v=2.3.0" defer></script>
 </head>
 <body>
   <!-- 3D 게임 캔버스 컨테이너 -->
@@ -46,7 +46,9 @@
     </div>
     <div class="hud-actions">
       <span id="hud-fps-tag" class="hud-fps-tag">60 FPS</span>
-      <span id="hud-version-tag" class="hud-version-tag">v2.2.0</span>
+      <span id="hud-version-tag" class="hud-version-tag">v2.3.0</span>
+      <button id="btn-music-picker" class="music-picker-btn" title="마실뮤직·배경음악 선곡 (단축키 M)">🎧 <span id="hud-music-title">선곡</span></button>
+      <button id="btn-music-next" class="icon-btn" title="다음 곡으로 전환 (단축키 N)">⏭</button>
       <button id="btn-lka" class="icon-btn" title="차선 이탈 방지 & 회전 보조 켜기/끄기">🛣️</button>
       <button id="btn-toggle-map" class="icon-btn" title="미니맵 보이기/숨기기">🗺️</button>
       <button id="btn-toggle-cam" class="icon-btn hidden" title="카메라 창 보이기/숨기기">📷</button>
@@ -78,6 +80,28 @@
 
   <!-- 중앙 알림 배너 (니어미스, 경고 등) -->
   <div id="toast-banner" class="toast-banner hidden"></div>
+
+  <!-- 주행 중 / 시작 전 음악 선택 드로어 (Masil Music + 기본 BGM) -->
+  <aside id="music-drawer" class="music-drawer hidden" aria-label="음악 선택 창">
+    <div class="music-drawer-header">
+      <div class="music-drawer-title">
+        <span>🎧 마실뮤직 라디오</span>
+        <span id="music-count-badge" class="music-count-badge">불러오는 중</span>
+      </div>
+      <button id="btn-music-close" class="music-close-btn" type="button" title="닫기 (M)">✕</button>
+    </div>
+    <div id="music-now-playing" class="music-now-playing">현재 재생: 기본 코스 BGM</div>
+    <div class="music-controls-row">
+      <button id="btn-music-prev" class="music-ctrl-btn" type="button">⏮ 이전</button>
+      <button id="btn-music-shuffle" class="music-ctrl-btn" type="button">🔀 순차</button>
+      <button id="btn-music-drawer-next" class="music-ctrl-btn" type="button">⏭ 다음</button>
+      <button id="btn-music-default" class="music-ctrl-btn active" type="button">📻 기본BGM</button>
+    </div>
+    <input id="input-music-search" class="music-search-input" type="search" placeholder="곡 제목 검색 (예: 호빵, 재즈, 드라이브)..." autocomplete="off" />
+    <div id="music-track-list" class="music-track-list">
+      <div class="music-empty">마실뮤직 곡 목록을 불러오는 중입니다...</div>
+    </div>
+  </aside>
 
   <!-- 하단 계기판 & 가상 핸들 -->
   <section id="hud-bottom" class="hud hidden">
@@ -138,11 +162,11 @@
     <div class="modal-card">
       <div class="modal-top-badges">
         <div class="badge">MOTION CAPTURE 3D</div>
-        <div id="start-version-badge" class="version-pill">v2.2.0</div>
+        <div id="start-version-badge" class="version-pill">v2.3.0</div>
         <div id="mobile-mode-badge" class="mobile-pill hidden">📱 모바일 고속</div>
       </div>
       <h1>MOTION DRIVER 1</h1>
-      <div id="start-build-meta" class="build-meta">v2.2.0 · PC·모바일 60FPS 쾌적 최적화 · 무한 순환 도심 · 30m 넓은 4차선</div>
+      <div id="start-build-meta" class="build-meta">v2.3.0 · 주행 중 마실뮤직 선곡·연속재생 · PC/모바일 60FPS · 무한 순환 도심</div>
       <p class="subtitle">끝없이 이어지는 무한 도심 사거리와 4.8km 곡선 고속도로를 모션캡쳐·터치·자이로로 주행하세요.</p>
 
       <div class="settings-grid">
@@ -206,7 +230,10 @@
 
       <div id="camera-error-box" class="error-box hidden"></div>
 
-      <button id="btn-start" class="primary-btn" disabled>3D 에셋 로딩 중...</button>
+      <div class="btn-row">
+        <button id="btn-open-music-start" class="secondary-btn" type="button">🎧 마실뮤직 선곡</button>
+        <button id="btn-start" class="primary-btn" disabled>3D 에셋 로딩 중...</button>
+      </div>
     </div>
   </div>
 
