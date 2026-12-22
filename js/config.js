@@ -9,8 +9,8 @@
    * 게임 물리, 모션캡쳐 보정, 도로 규격 상수 모음
    */
   const GAME_CONFIG = {
-    APP_VERSION: 'v2.4.3',
-    BUILD_LABEL: '상세 사용설명서 내장 · 마실뮤직 선곡·중지 · 도심 60FPS 무한 주행',
+    APP_VERSION: 'v2.4.4',
+    BUILD_LABEL: '신호 주기 단축(주행 중심) · 좌회전 보행자 비충돌 · 상세 사용설명서',
     IS_MOBILE: Boolean(isMobileDevice),
 
     // 고속도로 규격 및 물리 (4.8km 장거리 곡선·쉼터·휴게소 코스)
@@ -102,12 +102,12 @@
       TURN_INTENT_THRESHOLD: 0.22, // 회전 의도 감지 최소 조향 입력
       TURN_OVERRIDE_THRESHOLD: 0.86, // 과도한 핸들 조작 시 보조 해제 임계치
 
-      // 한국형 4구 신호등 주기 (초) - 분리신호(직진/좌회전) & 직좌 동시신호
-      STRAIGHT_SEC: 7.5,        // 분리신호: 직진 단독 시간
-      LEFT_SEC: 6.0,            // 분리신호: 좌회전 전용 시간
-      SIMUL_SEC: 10.5,          // 직좌 동시신호: 직진+좌회전 동시 시간
-      YELLOW_SEC: 2.0,          // 황색 전환 시간
-      ALL_RED_SEC: 1.2,         // 전적색 안전 간격
+      // 한국형 4구 신호등 주기 (초) - 주행 중심의 빠른 신호 전환 (분리신호 & 직좌 동시신호)
+      STRAIGHT_SEC: 4.5,        // 분리신호: 직진 단독 시간
+      LEFT_SEC: 4.2,            // 분리신호: 좌회전 전용 시간
+      SIMUL_SEC: 6.8,           // 직좌 동시신호: 직진+좌회전 동시 시간
+      YELLOW_SEC: 1.4,          // 황색 전환 시간
+      ALL_RED_SEC: 0.5,         // 전적색 안전 간격 (보행자 완전 대피 확인)
 
       // 점수 및 판정
       INITIAL_LIVES: 5,

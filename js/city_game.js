@@ -575,7 +575,7 @@
           this.pedestrians.push(pedA, pedB);
 
           const h = tileHash(kx, kz);
-          const signalPattern = h % 2 === 0 ? 'SPLIT' : 'SIMUL';
+          const signalPattern = h % 3 !== 0 ? 'SIMUL' : 'SPLIT';
           const cycleLen = (signalPattern === 'SPLIT' ? splitHalf : simulHalf) * 2;
           const signIdx = h % this.shared.roadSignMats.length;
           signNsBoard.material = this.shared.roadSignMats[signIdx];
@@ -770,7 +770,7 @@
         progress: -1,
         dir: 1,
         walkCycle: Math.random() * Math.PI * 2,
-        speed: 0.16 + ((seed % 5) * 0.015)
+        speed: 0.38 + ((seed % 5) * 0.025)
       };
     }
 
@@ -1237,7 +1237,7 @@
         const trueKx = targetKx + this.originShiftKx;
         const trueKz = targetKz + this.originShiftKz;
         const h = tileHash(trueKx, trueKz);
-        inter.signalPattern = h % 2 === 0 ? 'SPLIT' : 'SIMUL';
+        inter.signalPattern = h % 3 !== 0 ? 'SIMUL' : 'SPLIT';
         const cycleLen = (inter.signalPattern === 'SPLIT' ? splitHalf : simulHalf) * 2;
         inter.phaseOffset = Math.abs(trueKx * 7 + trueKz * 11) % cycleLen;
         inter.appliedNsSignal = null;
@@ -1250,8 +1250,12 @@
 
         inter.pedA.baseX = inter.x;
         inter.pedA.baseZ = inter.z - halfRoad - 2.2;
+        inter.pedA.progress = -1;
+        inter.pedA.dir = 1;
         inter.pedB.baseX = inter.x + halfRoad + 2.2;
         inter.pedB.baseZ = inter.z;
+        inter.pedB.progress = -1;
+        inter.pedB.dir = 1;
       }
 
       for (let i = 0; i < this.blockSlots.length; i += 1) {
@@ -1484,6 +1488,10 @@
       this.camera.lookAt(this.camLookTarget);
 
       this._syncWorldStreaming(true);
+      for (let i = 0; i < this.pedestrians.length; i += 1) {
+        this.pedestrians[i].progress = -1;
+        this.pedestrians[i].dir = 1;
+      }
       this._assignNextMission(0, 0, 0);
     }
 
@@ -1507,9 +1515,9 @@
         { type: 'STRAIGHT', label: '직진', icon: '⬆️', exitDirIdx: approachDirIdx }
       ];
 
-      // 좌회전/우회전을 우선적으로 자주 배정하여 정밀 회전 연습 강화
+      // 주행 흐름과 회전 연습의 균형을 맞춘 미션 배정
       const turnCandidates = candidates.filter((c) => c.type !== 'STRAIGHT');
-      const pool = Math.random() < 0.78 ? turnCandidates : candidates;
+      const pool = Math.random() < 0.62 ? turnCandidates : candidates;
       const chosen = pool[Math.floor(Math.random() * pool.length)] || candidates[0];
 
       if (!chosen) return;
@@ -2229,6 +2237,7 @@
       const span = this.cfg.ROAD_WIDTH / 2 + 1.4;
       const fwdX = -Math.sin(this.carYaw);
       const fwdZ = -Math.cos(this.carYaw);
+      const headingIdx = this._getDominantDirectionIndex(fwdX, fwdZ);
       const pedRadiusSq = this.isUltraLight ? 95 * 95 : (this.isLightweight ? 135 * 135 : 175 * 175);
       for (let i = 0; i < this.intersections.length; i += 1) {
         const inter = this.intersections[i];
@@ -2241,10 +2250,26 @@
         inter.pedB.mesh.visible = visible;
         if (!visible) continue;
 
-        // 북/남 횡단보도(EW 이동)는 NS 차량이 RED일 때 횡단
-        this._stepPedestrian(inter.pedA, inter.nsSignal === 'RED', span, dt);
-        // 동/서 횡단보도(NS 이동)는 EW 차량이 RED일 때 횡단
-        this._stepPedestrian(inter.pedB, inter.ewSignal === 'RED', span, dt);
+        // 좌회전(LEFT) / 직좌 동시(STRAIGHT_LEFT) / 황색 전환 중에는 교차 방향 횡단보도 보행자 정지 (차량 진행과 절대 비충돌)
+        const hasAnyLeftPhase =
+          inter.nsSignal === 'LEFT' ||
+          inter.nsSignal === 'STRAIGHT_LEFT' ||
+          inter.ewSignal === 'LEFT' ||
+          inter.ewSignal === 'STRAIGHT_LEFT';
+
+        // 주행 중심 우회전 보호: 플레이어가 해당 횡단보도로 우회전 진입 중일 때 인도에서 양보 대기
+        const nearTurnTarget =
+          distSq < 54 * 54 &&
+          this.navMission &&
+          this.navMission.intersection.id === inter.id;
+        const playerTurningNorthOntoA = nearTurnTarget && headingIdx === 3 && this.navMission.type === 'RIGHT';
+        const playerTurningEastOntoB = nearTurnTarget && headingIdx === 0 && this.navMission.type === 'RIGHT';
+
+        const pedACanWalk = !hasAnyLeftPhase && inter.nsSignal === 'RED' && inter.ewSignal === 'STRAIGHT' && !playerTurningNorthOntoA;
+        const pedBCanWalk = !hasAnyLeftPhase && inter.ewSignal === 'RED' && inter.nsSignal === 'STRAIGHT' && !playerTurningEastOntoB;
+
+        this._stepPedestrian(inter.pedA, pedACanWalk, span, dt);
+        this._stepPedestrian(inter.pedB, pedBCanWalk, span, dt);
       }
     }
 
@@ -2253,7 +2278,14 @@
       const isWalking = canWalk || isInRoad;
 
       if (isWalking) {
-        ped.progress += ped.dir * ped.speed * dt;
+        if (!canWalk && isInRoad) {
+          // 신호 전환 직후 차도 내 보행자는 가장 가까운 인도로 신속히 대피해 차량 진행을 막지 않음
+          if (ped.progress !== 0 && ped.progress * ped.dir < 0) {
+            ped.dir = -ped.dir;
+          }
+        }
+        const effSpeed = !canWalk && isInRoad ? Math.max(ped.speed * 2.6, 0.98) : ped.speed;
+        ped.progress += ped.dir * effSpeed * dt;
         if (ped.progress >= 1) {
           ped.progress = 1;
           ped.dir = -1;
@@ -2263,7 +2295,7 @@
         }
 
         // 자연스러운 좌/우 다리·팔 교차 보행 사이클
-        ped.walkCycle += dt * 7.4;
+        ped.walkCycle += dt * (effSpeed > 0.7 ? 12.0 : 8.2);
         const stride = Math.sin(ped.walkCycle);
         ped.leftLeg.rotation.x = stride * 0.52;
         ped.rightLeg.rotation.x = -stride * 0.52;
