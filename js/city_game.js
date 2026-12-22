@@ -1015,12 +1015,12 @@
       const spacing = this.cfg.BLOCK_SIZE;
       const halfInner = (spacing - this.cfg.ROAD_WIDTH - swW * 2) * 0.5;
 
-      // 가로수 크기/방향 미세 변주
+      // 가로수 크기/방향 미세 변주 (부호 없는 시프트 >>> 로 음수 인덱스 방지)
       for (let i = 0; i < blk.cornerTrees.length; i += 1) {
         const tree = blk.cornerTrees[i];
-        const ts = 0.88 + (((h >> (i * 2)) & 7) / 7) * 0.34;
+        const ts = 0.88 + (((h >>> (i * 2)) & 7) / 7) * 0.34;
         tree.scale.setScalar(ts);
-        tree.rotation.y = (((h >> i) + i) % 4) * (Math.PI / 2);
+        tree.rotation.y = (((h >>> i) + i) % 4) * (Math.PI / 2);
       }
 
       const modeRoll = h % 10;
@@ -1050,7 +1050,7 @@
           const yScale = 1.25 + ((h % 4) * 0.08);
           b0.wrap.scale.set(xzScale, yScale, xzScale);
           b0.signMesh.visible = true;
-          b0.signMesh.material = this.shared.shopSignMats[h % this.shared.shopSignMats.length];
+          b0.signMesh.material = this.shared.shopSignMats[posMod(h, this.shared.shopSignMats.length)];
         }
         if (b1) b1.wrap.visible = false;
         return;
@@ -1070,11 +1070,11 @@
             axisHorizontal ? ((h % 3) - 1) * 2.0 : sign * shift
           );
           bEntry.wrap.rotation.y = ((h + idx * 3) % 4) * (Math.PI / 2);
-          const sXZ = 0.84 + (((h >> (idx * 3)) & 3) * 0.06);
-          const sY = 0.82 + (((h >> (idx * 2 + 1)) & 7) * 0.08);
+          const sXZ = 0.84 + (((h >>> (idx * 3)) & 3) * 0.06);
+          const sY = 0.82 + (((h >>> (idx * 2 + 1)) & 7) * 0.08);
           bEntry.wrap.scale.set(sXZ, sY, sXZ);
           bEntry.signMesh.visible = true;
-          bEntry.signMesh.material = this.shared.shopSignMats[(h + idx * 2) % this.shared.shopSignMats.length];
+          bEntry.signMesh.material = this.shared.shopSignMats[posMod(h + idx * 2, this.shared.shopSignMats.length)];
         });
         return;
       }
@@ -1083,13 +1083,13 @@
       blk.plazaDeck.visible = (h % 2 === 0);
       if (b0) {
         b0.wrap.visible = true;
-        b0.wrap.position.set(((h % 5) - 2) * 3.2, this.cfg.CURB_HEIGHT, (((h >> 2) % 5) - 2) * 3.2);
+        b0.wrap.position.set(((h % 5) - 2) * 3.2, this.cfg.CURB_HEIGHT, (((h >>> 2) % 5) - 2) * 3.2);
         b0.wrap.rotation.y = (h % 4) * (Math.PI / 2);
         const xzS = 0.92 + ((h % 4) * 0.08);
-        const yS = 0.86 + (((h >> 3) % 5) * 0.11);
+        const yS = 0.86 + (((h >>> 3) % 5) * 0.11);
         b0.wrap.scale.set(xzS, yS, xzS);
         b0.signMesh.visible = true;
-        b0.signMesh.material = this.shared.shopSignMats[(h >> 1) % this.shared.shopSignMats.length];
+        b0.signMesh.material = this.shared.shopSignMats[posMod(h >>> 1, this.shared.shopSignMats.length)];
       }
       if (b1) b1.wrap.visible = false;
     }

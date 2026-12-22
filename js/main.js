@@ -121,7 +121,7 @@
     let lkaEnabled = true;
 
     // 버전 표시 및 모바일 기본 세팅 동기화
-    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.4.0';
+    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.4.1';
     const buildLabel = global.GAME_CONFIG.BUILD_LABEL || '';
     if (dom.hudVersionTag) dom.hudVersionTag.textContent = appVer;
     if (dom.startVersionBadge) dom.startVersionBadge.textContent = appVer;
@@ -1012,6 +1012,7 @@
     let fpsFrames = 0;
     let fpsLastReport = lastTime;
     function mainLoop(now) {
+      requestAnimationFrame(mainLoop);
       const dt = (now - lastTime) / 1000;
       lastTime = now;
 
@@ -1029,7 +1030,6 @@
         const input = getCombinedInput(Math.min(dt, 0.05));
         game.update(dt, input);
       }
-      requestAnimationFrame(mainLoop);
     }
 
     requestAnimationFrame(mainLoop);
