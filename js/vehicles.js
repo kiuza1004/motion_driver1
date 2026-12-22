@@ -306,40 +306,277 @@
     attachLights(THREE, root, { frontZ: -2.14, rearZ: 2.14 }, ctx);
   }
 
-  function buildLuxurySedan(THREE, root, ctx) {
-    const lowerMat = makeMat(THREE, ctx.light, 0x0f172a, { metalness: 0.72, roughness: 0.2 });
-    const upperMat = makeMat(THREE, ctx.light, 0xd6c39c, { metalness: 0.78, roughness: 0.22 });
-    const chromeMat = makeMat(THREE, ctx.light, 0xf1f5f9, { metalness: 0.92, roughness: 0.14 });
-    const glassMat = makeMat(THREE, ctx.light, 0x090d16, { metalness: 0.85, roughness: 0.1 });
-    const tireMat = makeMat(THREE, ctx.light, 0x111827, { metalness: 0.1, roughness: 0.85 });
+  function createSculptedCarWheel(THREE, radius, width, tireMat, rimMat, caliperMat, light) {
+    const grp = new THREE.Group();
+    const tire = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, 24), tireMat);
+    tire.rotation.z = Math.PI / 2;
+    grp.add(tire);
 
-    // 마이바흐 투톤 롱바디 차체
-    addBox(THREE, root, 2.04, 0.48, 4.78, lowerMat, 0, 0.52, 0);
-    addBox(THREE, root, 1.98, 0.22, 4.66, upperMat, 0, 0.84, 0);
-    addBox(THREE, root, 1.66, 0.50, 2.48, upperMat, 0, 1.18, 0.18);
-    addBox(THREE, root, 1.56, 0.38, 2.54, glassMat, 0, 1.16, 0.18);
-    // 파노라마 글래스 루프
-    addBox(THREE, root, 1.38, 0.04, 1.75, glassMat, 0, 1.44, 0.18);
-    // 크롬 라디에이터 그릴 & 사이드 트림 & 듀얼 머플러
-    addBox(THREE, root, 0.88, 0.34, 0.08, chromeMat, 0, 0.62, -2.4);
-    for (let sx = -0.34; sx <= 0.34; sx += 0.11) {
-      addBox(THREE, root, 0.03, 0.30, 0.1, lowerMat, sx, 0.62, -2.41);
+    const discMat = makeMat(THREE, light, 0x334155, { metalness: 0.75, roughness: 0.3 });
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.62, radius * 0.62, width * 0.55, 20), discMat);
+    disc.rotation.z = Math.PI / 2;
+    grp.add(disc);
+
+    // 입체 10-스포크 알로이 림
+    const outerRim = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 0.64, radius * 0.055, 10, 24),
+      rimMat
+    );
+    outerRim.rotation.y = Math.PI / 2;
+    outerRim.position.x = width * 0.38;
+    grp.add(outerRim);
+    const outerRimIn = outerRim.clone();
+    outerRimIn.position.x = -width * 0.38;
+    grp.add(outerRimIn);
+
+    for (let s = 0; s < 5; s += 1) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(width + 0.015, radius * 1.24, 0.045), rimMat);
+      spoke.rotation.x = (s * Math.PI) / 5;
+      grp.add(spoke);
     }
-    addBox(THREE, root, 2.07, 0.05, 3.2, chromeMat, 0, 0.72, 0);
-    [-0.64, 0.64].forEach((x) => {
-      addBox(THREE, root, 0.24, 0.1, 0.12, chromeMat, x, 0.34, 2.41);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.17, radius * 0.17, width + 0.03, 12), rimMat);
+    hub.rotation.z = Math.PI / 2;
+    grp.add(hub);
+
+    if (caliperMat) {
+      const cal = new THREE.Mesh(new THREE.BoxGeometry(width * 0.42, radius * 0.36, radius * 0.24), caliperMat);
+      cal.position.set(0, radius * 0.22, -radius * 0.36);
+      grp.add(cal);
+    }
+    return grp;
+  }
+
+  function sculptExtrudedGeo(THREE, shape, opts, deformFn) {
+    const geo = new THREE.ExtrudeGeometry(shape, opts);
+    geo.translate(0, 0, -(opts.depth || 1) * 0.5);
+    geo.rotateY(Math.PI / 2);
+    if (deformFn && geo.attributes && geo.attributes.position) {
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i += 1) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        const res = deformFn(x, y, z);
+        if (res) pos.setXYZ(i, res[0], res[1], res[2]);
+      }
+      pos.needsUpdate = true;
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  function buildLuxurySedan(THREE, root, ctx) {
+    const lowerMat = makeMat(THREE, ctx.light, 0x0b1220, { metalness: 0.78, roughness: 0.18 });
+    const upperMat = makeMat(THREE, ctx.light, 0xd8c39a, { metalness: 0.80, roughness: 0.20 });
+    const chromeMat = makeMat(THREE, ctx.light, 0xf8fafc, { metalness: 0.94, roughness: 0.12 });
+    const glassMat = makeMat(THREE, ctx.light, 0x060b14, { metalness: 0.90, roughness: 0.08 });
+    const darkTrimMat = makeMat(THREE, ctx.light, 0x111827, { metalness: 0.25, roughness: 0.72 });
+    const caliperMat = makeMat(THREE, ctx.light, 0xdc2626, { metalness: 0.5, roughness: 0.3 });
+    const tireMat = makeMat(THREE, ctx.light, 0x0f172a, { metalness: 0.08, roughness: 0.88 });
+    const hlMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+
+    const canSculpt = typeof THREE.ExtrudeGeometry === 'function' && typeof THREE.Shape === 'function';
+
+    if (canSculpt) {
+      // 1. 유선형 차체 하부 (휠 아치 컷아웃 + 경사진 롱노즈 보닛 + 리어 디퓨저 실루엣)
+      const bodyShape = new THREE.Shape();
+      bodyShape.moveTo(-2.12, 0.24);
+      bodyShape.quadraticCurveTo(-2.39, 0.28, -2.42, 0.55);
+      bodyShape.quadraticCurveTo(-2.40, 0.82, -2.20, 0.88);
+      bodyShape.lineTo(-1.62, 0.94);
+      bodyShape.quadraticCurveTo(-0.35, 0.96, 0.78, 0.91);
+      bodyShape.bezierCurveTo(1.42, 0.88, 1.96, 0.80, 2.31, 0.65);
+      bodyShape.quadraticCurveTo(2.44, 0.49, 2.38, 0.24);
+      bodyShape.lineTo(1.92, 0.22);
+      bodyShape.absarc(1.48, 0.32, 0.45, -0.22, Math.PI + 0.22, false);
+      bodyShape.lineTo(-1.04, 0.22);
+      bodyShape.absarc(-1.48, 0.32, 0.45, -0.22, Math.PI + 0.22, false);
+      bodyShape.closePath();
+
+      const bodyGeo = sculptExtrudedGeo(THREE, bodyShape, {
+        depth: 1.74,
+        bevelEnabled: true,
+        bevelSegments: 5,
+        steps: 2,
+        bevelSize: 0.11,
+        bevelThickness: 0.13,
+        curveSegments: 18
+      }, (x, y, z) => {
+        let nx = x;
+        let ny = y;
+        if (z < -1.15) {
+          const t = Math.min(1, (-z - 1.15) / 1.28);
+          nx *= 1 - 0.16 * t * t;
+          if (y > 0.52) ny -= 0.04 * t * t;
+        } else if (z > 1.32) {
+          const t = Math.min(1, (z - 1.32) / 1.12);
+          nx *= 1 - 0.11 * t * t;
+        }
+        if (y > 0.66) {
+          const crown = Math.max(0, 1 - Math.pow(x / 0.96, 2));
+          ny += 0.042 * crown;
+        }
+        return [nx, ny, z];
+      });
+      root.add(new THREE.Mesh(bodyGeo, lowerMat));
+
+      // 2. 투톤 샴페인 골드 상단 벨트라인 숄더 레이어
+      const upperBandShape = new THREE.Shape();
+      upperBandShape.moveTo(-2.34, 0.69);
+      upperBandShape.quadraticCurveTo(-2.28, 0.85, -2.14, 0.89);
+      upperBandShape.lineTo(-1.60, 0.95);
+      upperBandShape.quadraticCurveTo(-0.35, 0.97, 0.78, 0.92);
+      upperBandShape.bezierCurveTo(1.42, 0.89, 1.96, 0.81, 2.30, 0.66);
+      upperBandShape.lineTo(2.24, 0.58);
+      upperBandShape.lineTo(-2.28, 0.62);
+      upperBandShape.closePath();
+
+      const upperBandGeo = sculptExtrudedGeo(THREE, upperBandShape, {
+        depth: 1.72,
+        bevelEnabled: true,
+        bevelSegments: 4,
+        steps: 1,
+        bevelSize: 0.055,
+        bevelThickness: 0.125,
+        curveSegments: 16
+      }, (x, y, z) => {
+        let nx = x;
+        let ny = y;
+        if (z < -1.15) {
+          const t = Math.min(1, (-z - 1.15) / 1.28);
+          nx *= 1 - 0.155 * t * t;
+          ny -= 0.035 * t * t;
+        } else if (z > 1.32) {
+          const t = Math.min(1, (z - 1.32) / 1.12);
+          nx *= 1 - 0.105 * t * t;
+        }
+        const crown = Math.max(0, 1 - Math.pow(x / 0.96, 2));
+        ny += 0.044 * crown;
+        return [nx, ny, z];
+      });
+      root.add(new THREE.Mesh(upperBandGeo, upperMat));
+
+      // 3. 패스트백 유선형 루프 (A필러·C필러 텀블홈 테이퍼 적용)
+      const roofShape = new THREE.Shape();
+      roofShape.moveTo(-1.82, 0.90);
+      roofShape.lineTo(0.82, 0.89);
+      roofShape.bezierCurveTo(0.46, 1.28, 0.08, 1.44, -0.34, 1.44);
+      roofShape.bezierCurveTo(-0.88, 1.44, -1.42, 1.19, -1.82, 0.90);
+      roofShape.closePath();
+
+      const roofGeo = sculptExtrudedGeo(THREE, roofShape, {
+        depth: 1.32,
+        bevelEnabled: true,
+        bevelSegments: 5,
+        steps: 1,
+        bevelSize: 0.06,
+        bevelThickness: 0.14,
+        curveSegments: 18
+      }, (x, y, z) => {
+        const hNorm = Math.max(0, y - 0.88);
+        let nx = x * (1 - hNorm * 0.34);
+        if (z < -0.25) {
+          const ft = Math.min(1, (-z - 0.25) / 0.7);
+          nx *= 1 - 0.07 * ft;
+        } else if (z > 0.9) {
+          const rt = Math.min(1, (z - 0.9) / 0.95);
+          nx *= 1 - 0.08 * rt;
+        }
+        const crown = Math.max(0, 1 - Math.pow(x / 0.75, 2));
+        return [nx, y + 0.025 * crown, z];
+      });
+      root.add(new THREE.Mesh(roofGeo, upperMat));
+
+      // 4. 플러시 곡면 윈드실드·사이드 글래스·파노라마 루프 (전면/후면 유리까지 자연스럽게 노출)
+      const glassShape = new THREE.Shape();
+      glassShape.moveTo(-1.81, 0.92);
+      glassShape.lineTo(0.83, 0.91);
+      glassShape.bezierCurveTo(0.49, 1.27, 0.11, 1.40, -0.32, 1.40);
+      glassShape.bezierCurveTo(-0.86, 1.40, -1.41, 1.18, -1.81, 0.92);
+      glassShape.closePath();
+
+      const glassGeo = sculptExtrudedGeo(THREE, glassShape, {
+        depth: 1.40,
+        bevelEnabled: true,
+        bevelSegments: 3,
+        steps: 1,
+        bevelSize: 0.035,
+        bevelThickness: 0.11,
+        curveSegments: 16
+      }, (x, y, z) => {
+        const hNorm = Math.max(0, y - 0.88);
+        let nx = x * (1 - hNorm * 0.345);
+        if (z < -0.25) nx *= 1 - 0.075 * Math.min(1, (-z - 0.25) / 0.7);
+        else if (z > 0.9) nx *= 1 - 0.085 * Math.min(1, (z - 0.9) / 0.95);
+        return [nx, y, z];
+      });
+      root.add(new THREE.Mesh(glassGeo, glassMat));
+
+      // 루프 상단 일체형 글래스 썬루프 패널
+      const panoGeo = new THREE.BoxGeometry(0.84, 0.025, 0.76);
+      const pano = new THREE.Mesh(panoGeo, glassMat);
+      pano.position.set(0, 1.505, 0.32);
+      root.add(pano);
+    } else {
+      addBox(THREE, root, 2.02, 0.50, 4.78, lowerMat, 0, 0.52, 0);
+      addBox(THREE, root, 1.66, 0.48, 2.48, upperMat, 0, 1.16, 0.18);
+    }
+
+    // 5. 휠하우스 내부 어두운 림/라이너 (투명 틈 차단)
+    [
+      [-0.78, -1.48], [0.78, -1.48],
+      [-0.78, 1.48], [0.78, 1.48]
+    ].forEach(([wx, wz]) => {
+      const liner = new THREE.Mesh(new THREE.CylinderGeometry(0.43, 0.43, 0.38, 16), darkTrimMat);
+      liner.rotation.z = Math.PI / 2;
+      liner.position.set(wx, 0.34, wz);
+      root.add(liner);
     });
 
-    attachFourWheels(THREE, root, [
-      [-0.99, -1.48, true], [0.99, -1.48, true],
-      [-0.99, 1.48, false], [0.99, 1.48, false]
-    ], 0.38, 0.30, tireMat, chromeMat, ctx.steerPivots, ctx.spinWheels);
+    // 6. 마이바흐 세로 슬랫 크롬 그릴 & 보닛 엠블럼 핀 & DRL 헤드램프
+    addBox(THREE, root, 0.82, 0.34, 0.09, chromeMat, 0, 0.50, -2.41);
+    for (let sx = -0.32; sx <= 0.32; sx += 0.08) {
+      addBox(THREE, root, 0.025, 0.28, 0.11, lowerMat, sx, 0.50, -2.42);
+    }
+    addBox(THREE, root, 0.025, 0.09, 0.025, chromeMat, 0, 0.74, -2.30);
+    [-0.68, 0.68].forEach((x) => {
+      const hl = addBox(THREE, root, 0.38, 0.10, 0.12, hlMat, x, 0.56, -2.28, 0, x < 0 ? 0.24 : -0.24, 0);
+      hl.scale.set(1, 1, 1);
+      addBox(THREE, root, 0.36, 0.03, 0.13, chromeMat, x, 0.61, -2.28, 0, x < 0 ? 0.24 : -0.24, 0);
+    });
 
-    attachLights(THREE, root, {
-      frontZ: -2.41, rearZ: 2.41,
-      headXs: [-0.74, 0.74], hlW: 0.36, hlH: 0.13, hlY: 0.68,
-      fullTailBar: true, tailW: 1.62, tlH: 0.12, tlY: 0.74, blinkX: 0.9
-    }, ctx);
+    // 7. 사이드 미러, 도어 크롬 몰딩, 4구 크롬 배기구, 풀와이드 LED 테일바
+    [-1.04, 1.04].forEach((x) => {
+      addBox(THREE, root, 0.18, 0.11, 0.14, upperMat, x, 0.98, -0.58, 0, x < 0 ? 0.2 : -0.2, 0);
+      addBox(THREE, root, 0.03, 0.04, 3.05, chromeMat, x * 0.95, 0.27, 0);
+    });
+    [-0.64, -0.46, 0.46, 0.64].forEach((x) => {
+      addBox(THREE, root, 0.13, 0.08, 0.14, chromeMat, x, 0.28, 2.40);
+    });
+
+    // 8. 10-스포크 럭셔리 알로이 휠 + 브레이크 캘리퍼 4륜 조립
+    [
+      [-0.96, -1.48, true], [0.96, -1.48, true],
+      [-0.96, 1.48, false], [0.96, 1.48, false]
+    ].forEach(([x, z, isFront]) => {
+      const wheel = createSculptedCarWheel(THREE, 0.38, 0.29, new THREE.MeshLambertMaterial({ color: 0x090b10 }), chromeMat, caliperMat, ctx.light);
+      ctx.spinWheels.push(wheel);
+      if (isFront) {
+        const pivot = new THREE.Group();
+        pivot.position.set(x, 0.38, z);
+        pivot.add(wheel);
+        root.add(pivot);
+        ctx.steerPivots.push(pivot);
+      } else {
+        wheel.position.set(x, 0.38, z);
+        root.add(wheel);
+      }
+    });
+
+    // 일체형 테일 라이트바 + 좌/우 방향지시등
+    addBox(THREE, root, 1.66, 0.09, 0.09, ctx.brakeLightMat, 0, 0.68, 2.40);
+    addBox(THREE, root, 0.22, 0.10, 0.10, ctx.leftBlinkerMat, -0.86, 0.68, 2.38);
+    addBox(THREE, root, 0.22, 0.10, 0.10, ctx.rightBlinkerMat, 0.86, 0.68, 2.38);
   }
 
   function buildLuxurySuv(THREE, root, ctx) {
