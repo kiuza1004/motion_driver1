@@ -74,12 +74,19 @@
       btnToggleCam: document.getElementById('btn-toggle-cam'),
       btnBgm: document.getElementById('btn-bgm'),
       btnMute: document.getElementById('btn-mute'),
+      btnHelp: document.getElementById('btn-help'),
       btnRecenter: document.getElementById('btn-recenter'),
       btnPause: document.getElementById('btn-pause'),
       btnResume: document.getElementById('btn-resume'),
       btnQuit: document.getElementById('btn-quit'),
       btnRestart: document.getElementById('btn-restart'),
       btnMenu: document.getElementById('btn-menu'),
+
+      manualOverlay: document.getElementById('manual-overlay'),
+      btnOpenManualStart: document.getElementById('btn-open-manual-start'),
+      btnOpenManualPause: document.getElementById('btn-open-manual-pause'),
+      btnManualClose: document.getElementById('btn-manual-close'),
+      btnManualConfirm: document.getElementById('btn-manual-confirm'),
 
       musicDrawer: document.getElementById('music-drawer'),
       musicCountBadge: document.getElementById('music-count-badge'),
@@ -109,6 +116,7 @@
 
     const isMobile = Boolean(global.GAME_CONFIG.IS_MOBILE);
     let musicDrawerOpen = false;
+    let manualAutoPaused = false;
     let lastRenderedPlaylistSig = '';
     const sound = new global.SoundManager({
       onStateChange: () => syncMusicUi(),
@@ -122,7 +130,7 @@
     let lkaEnabled = true;
 
     // 버전 표시 및 모바일 기본 세팅 동기화
-    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.4.2';
+    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.4.3';
     const buildLabel = global.GAME_CONFIG.BUILD_LABEL || '';
     if (dom.hudVersionTag) dom.hudVersionTag.textContent = appVer;
     if (dom.startVersionBadge) dom.startVersionBadge.textContent = appVer;
@@ -529,6 +537,12 @@
         return;
       }
 
+      if (e.code === 'KeyH') {
+        const isOpen = dom.manualOverlay && !dom.manualOverlay.classList.contains('hidden');
+        toggleManualModal(!isOpen);
+        return;
+      }
+
       if (e.code === 'KeyC' && game && game.state === 'PLAYING') {
         if (dom.handModeSelect.value === 'one_hand') {
           motion.resetOneHandAnchor();
@@ -537,6 +551,10 @@
       }
 
       if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (e.code === 'Escape' && dom.manualOverlay && !dom.manualOverlay.classList.contains('hidden')) {
+          toggleManualModal(false);
+          return;
+        }
         if (e.code === 'Escape' && musicDrawerOpen) {
           toggleMusicDrawer(false);
           return;
@@ -900,12 +918,14 @@
       showToast('한손 핸들 중앙 기준점을 재설정했습니다');
     });
 
-    function pauseGame() {
+    function pauseGame(silentOverlay) {
       if (!game || game.state !== 'PLAYING') return;
       game.setPaused(true);
       sound.updateEngine(0, false);
       sound.stopBgm();
-      dom.pauseOverlay.classList.remove('hidden');
+      if (silentOverlay !== true) {
+        dom.pauseOverlay.classList.remove('hidden');
+      }
     }
 
     function resumeGame() {
@@ -913,6 +933,47 @@
       dom.pauseOverlay.classList.add('hidden');
       game.setPaused(false);
       sound.resumeBgm(activeCourse);
+    }
+
+    function toggleManualModal(forceOpen) {
+      if (!dom.manualOverlay) return;
+      const shouldOpen = typeof forceOpen === 'boolean'
+        ? forceOpen
+        : dom.manualOverlay.classList.contains('hidden');
+
+      if (shouldOpen) {
+        if (game && game.state === 'PLAYING') {
+          manualAutoPaused = true;
+          pauseGame(true);
+        } else {
+          manualAutoPaused = false;
+        }
+        dom.manualOverlay.classList.remove('hidden');
+      } else {
+        dom.manualOverlay.classList.add('hidden');
+        if (manualAutoPaused) {
+          manualAutoPaused = false;
+          resumeGame();
+        }
+      }
+    }
+
+    [dom.btnOpenManualStart, dom.btnOpenManualPause, dom.btnHelp].forEach((btn) => {
+      if (btn) {
+        btn.addEventListener('click', () => toggleManualModal(true));
+      }
+    });
+    [dom.btnManualClose, dom.btnManualConfirm].forEach((btn) => {
+      if (btn) {
+        btn.addEventListener('click', () => toggleManualModal(false));
+      }
+    });
+    if (dom.manualOverlay) {
+      dom.manualOverlay.addEventListener('click', (e) => {
+        if (e.target === dom.manualOverlay) {
+          toggleManualModal(false);
+        }
+      });
     }
 
     // 백그라운드 탭 전환 또는 앱 전환 시 자동 일시정지 (사고 및 오디오 지속 방지)
@@ -942,10 +1003,12 @@
       dom.minimapPanel.classList.add('hidden');
       dom.pauseOverlay.classList.add('hidden');
       dom.gameoverOverlay.classList.add('hidden');
+      if (dom.manualOverlay) dom.manualOverlay.classList.add('hidden');
+      manualAutoPaused = false;
       dom.startOverlay.classList.remove('hidden');
     }
 
-    dom.btnPause.addEventListener('click', pauseGame);
+    dom.btnPause.addEventListener('click', () => pauseGame(false));
     dom.btnResume.addEventListener('click', resumeGame);
     dom.btnQuit.addEventListener('click', returnToMenu);
     dom.btnMenu.addEventListener('click', returnToMenu);
