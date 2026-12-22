@@ -9,8 +9,8 @@
    * 게임 물리, 모션캡쳐 보정, 도로 규격 상수 모음
    */
   const GAME_CONFIG = {
-    APP_VERSION: 'v2.4.1',
-    BUILD_LABEL: '도심 1블록 이후 멈춤·렌더 크래시 해결 · 60FPS 무한 주행 · 마실뮤직 라디오',
+    APP_VERSION: 'v2.4.2',
+    BUILD_LABEL: '마실뮤직 선곡/중지 제어 · 도심 60FPS 무한 주행',
     IS_MOBILE: Boolean(isMobileDevice),
 
     // 고속도로 규격 및 물리 (4.8km 장거리 곡선·쉼터·휴게소 코스)

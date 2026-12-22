@@ -85,6 +85,7 @@
       musicCountBadge: document.getElementById('music-count-badge'),
       btnMusicClose: document.getElementById('btn-music-close'),
       musicNowPlaying: document.getElementById('music-now-playing'),
+      btnMusicStop: document.getElementById('btn-music-stop'),
       btnMusicPrev: document.getElementById('btn-music-prev'),
       btnMusicShuffle: document.getElementById('btn-music-shuffle'),
       btnMusicDrawerNext: document.getElementById('btn-music-drawer-next'),
@@ -121,7 +122,7 @@
     let lkaEnabled = true;
 
     // 버전 표시 및 모바일 기본 세팅 동기화
-    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.4.1';
+    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.4.2';
     const buildLabel = global.GAME_CONFIG.BUILD_LABEL || '';
     if (dom.hudVersionTag) dom.hudVersionTag.textContent = appVer;
     if (dom.startVersionBadge) dom.startVersionBadge.textContent = appVer;
@@ -722,7 +723,7 @@
           btn.type = 'button';
           btn.className = 'music-track-item';
           btn.dataset.idx = String(song.index);
-          if (ms.sourceMode === 'masil' && ms.masilIndex === song.index) {
+          if (ms.bgmEnabled && ms.sourceMode === 'masil' && ms.masilIndex === song.index) {
             btn.classList.add('active');
           }
 
@@ -746,7 +747,7 @@
       const items = dom.musicTrackList.querySelectorAll('.music-track-item');
       for (let i = 0; i < items.length; i += 1) {
         const idx = Number(items[i].dataset.idx);
-        items[i].classList.toggle('active', ms.sourceMode === 'masil' && ms.masilIndex === idx);
+        items[i].classList.toggle('active', ms.bgmEnabled && ms.sourceMode === 'masil' && ms.masilIndex === idx);
       }
     }
 
@@ -756,20 +757,27 @@
         dom.btnBgm.classList.toggle('off', !ms.bgmEnabled);
       }
       if (dom.musicNowPlaying) {
-        dom.musicNowPlaying.textContent = `현재 재생: ${ms.trackTitle}`;
+        dom.musicNowPlaying.textContent = ms.bgmEnabled ? `현재 재생: ${ms.trackTitle}` : '현재 상태: 음악 중지됨';
+        dom.musicNowPlaying.classList.toggle('stopped', !ms.bgmEnabled);
+      }
+      if (dom.btnMusicStop) {
+        dom.btnMusicStop.textContent = ms.bgmEnabled ? '⏹ 중지' : '▶ 재생';
+        dom.btnMusicStop.classList.toggle('stopped', !ms.bgmEnabled);
       }
       if (dom.hudMusicTitle) {
-        dom.hudMusicTitle.textContent = ms.sourceMode === 'masil' ? ms.shortTitle : '선곡';
+        dom.hudMusicTitle.textContent = !ms.bgmEnabled
+          ? '중지됨'
+          : (ms.sourceMode === 'masil' ? ms.shortTitle : '선곡');
       }
       if (dom.btnMusicPicker) {
-        dom.btnMusicPicker.classList.toggle('masil-active', ms.sourceMode === 'masil');
+        dom.btnMusicPicker.classList.toggle('masil-active', ms.bgmEnabled && ms.sourceMode === 'masil');
       }
       if (dom.btnMusicShuffle) {
         dom.btnMusicShuffle.classList.toggle('active', ms.masilShuffle);
         dom.btnMusicShuffle.textContent = ms.masilShuffle ? '🔀 랜덤' : '🔀 순차';
       }
       if (dom.btnMusicDefault) {
-        dom.btnMusicDefault.classList.toggle('active', ms.sourceMode === 'auto');
+        dom.btnMusicDefault.classList.toggle('active', ms.bgmEnabled && ms.sourceMode === 'auto');
       }
       if (dom.musicCountBadge) {
         if (ms.masilStatus === 'ready') {
@@ -783,9 +791,11 @@
         }
       }
       if (dom.btnOpenMusicStart) {
-        dom.btnOpenMusicStart.textContent = ms.sourceMode === 'masil'
-          ? `🎧 ${ms.shortTitle}`
-          : (ms.playlistCount > 0 ? `🎧 마실뮤직 (${ms.playlistCount}곡)` : '🎧 마실뮤직 선곡');
+        dom.btnOpenMusicStart.textContent = !ms.bgmEnabled
+          ? '🎧 음악 중지됨'
+          : (ms.sourceMode === 'masil'
+            ? `🎧 ${ms.shortTitle}`
+            : (ms.playlistCount > 0 ? `🎧 마실뮤직 (${ms.playlistCount}곡)` : '🎧 마실뮤직 선곡'));
       }
       renderMusicTrackList(false);
     }
@@ -844,6 +854,19 @@
       dom.btnMusicDefault.addEventListener('click', () => {
         sound.selectDefaultCourseBgm();
         showToast('📻 기본 코스 배경음악으로 전환했습니다');
+      });
+    }
+    if (dom.btnMusicStop) {
+      dom.btnMusicStop.addEventListener('click', () => {
+        sound.init();
+        if (sound.bgmEnabled) {
+          sound.stopMusic();
+          showToast('⏹ 배경음악을 중지했습니다');
+        } else {
+          const fallbackCourse = activeCourse || (game && game.state === 'PLAYING' ? dom.courseModeSelect.value : 'menu');
+          sound.resumeBgm(fallbackCourse);
+          showToast('🎵 음악 재생을 다시 시작했습니다');
+        }
       });
     }
     if (dom.inputMusicSearch) {

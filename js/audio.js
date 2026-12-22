@@ -181,9 +181,9 @@
       const song = this.sourceMode === 'masil' && this.masilIndex >= 0
         ? this.masilSongs[this.masilIndex] || null
         : null;
-      const trackTitle = song
-        ? song.title
-        : (BGM_COURSE_LABELS[this.courseTrackKey] || '기본 BGM');
+      const trackTitle = !this.bgmEnabled
+        ? '음악 중지됨'
+        : (song ? song.title : (BGM_COURSE_LABELS[this.courseTrackKey] || '기본 BGM'));
 
       return {
         bgmEnabled: this.bgmEnabled,
@@ -195,7 +195,9 @@
         masilShuffle: this.masilShuffle,
         playlistCount: this.masilSongs.length,
         trackTitle,
-        shortTitle: song ? song.title.replace(/\s*\(\d{4}-\d{2}-\d{2}[^)]*\)\s*$/, '').trim() : '기본BGM'
+        shortTitle: !this.bgmEnabled
+          ? '중지됨'
+          : (song ? song.title.replace(/\s*\(\d{4}-\d{2}-\d{2}[^)]*\)\s*$/, '').trim() : '기본BGM')
       };
     }
 
@@ -339,16 +341,38 @@
 
     toggleBgm() {
       this.bgmEnabled = !this.bgmEnabled;
-      if (this.bgmEnabled && this.bgmPlaying) {
-        if (this.sourceMode === 'masil') {
-          this._ensureMasilPlaying();
-        } else if (this.activeTrackKey) {
-          this._ensureTrackPlaying(this.activeTrackKey);
+      if (!this.bgmEnabled) {
+        this.stopMusic();
+        return false;
+      }
+      this.startBgm(this.activeTrackKey || this.courseTrackKey || 'city');
+      return true;
+    }
+
+    stopMusic() {
+      this.bgmEnabled = false;
+      this.bgmPlaying = false;
+      this._stopFallbackSynth();
+      Object.values(this.tracks).forEach((audio) => {
+        try {
+          audio.volume = 0;
+          if (!audio.paused) audio.pause();
+          if (audio.currentTime > 0) audio.currentTime = 0;
+        } catch (err) {
+          // 무시
+        }
+      });
+      if (this.masilAudio) {
+        try {
+          this.masilAudio.volume = 0;
+          if (!this.masilAudio.paused) this.masilAudio.pause();
+          if (this.masilAudio.currentTime > 0) this.masilAudio.currentTime = 0;
+        } catch (err) {
+          // 무시
         }
       }
       this._syncGains();
       this._notifyState();
-      return this.bgmEnabled;
     }
 
     _syncGains() {
@@ -370,6 +394,15 @@
       this.init();
       const key = BGM_TRACK_PATHS[trackKey] ? trackKey : 'city';
       this.courseTrackKey = key;
+      if (!this.bgmEnabled) {
+        this.bgmPlaying = false;
+        if (this.sourceMode === 'auto') {
+          this.activeTrackKey = key;
+        }
+        this._syncGains();
+        this._notifyState();
+        return;
+      }
       this.bgmPlaying = true;
       if (this.sourceMode === 'masil' && this.masilIndex >= 0) {
         this._stopFallbackSynth();
@@ -389,15 +422,19 @@
         this._notifyState();
         return;
       }
-      if (this.activeTrackKey === key && this.bgmPlaying) {
+      if (!this.bgmEnabled || !this.bgmPlaying) {
+        this.activeTrackKey = key;
+        this._notifyState();
+        return;
+      }
+      if (this.activeTrackKey === key && !this.trackFailed[key] && !this.fallbackSynthActive) {
         this._ensureTrackPlaying(key);
         this._syncGains();
+        this._notifyState();
         return;
       }
 
       this.activeTrackKey = key;
-      if (!this.bgmPlaying) return;
-
       if (this.tracks[key] && !this.trackFailed[key]) {
         this._stopFallbackSynth();
         this._ensureTrackPlaying(key);
@@ -429,6 +466,7 @@
 
     resumeBgm(fallbackTrackKey) {
       const targetKey = this.activeTrackKey || fallbackTrackKey || 'city';
+      this.bgmEnabled = true;
       this.startBgm(targetKey);
     }
 
