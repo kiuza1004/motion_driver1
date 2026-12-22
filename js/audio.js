@@ -15,6 +15,16 @@
     rest: '기본 BGM · 쉼터·휴게소'
   };
 
+  const ENGINE_PROFILES = {
+    gt:        { type: 'sawtooth', baseFreq: 52, spanFreq: 105, baseGain: 0.016, spanGain: 0.024 },
+    sedan:     { type: 'triangle', baseFreq: 42, spanFreq: 80,  baseGain: 0.014, spanGain: 0.018 },
+    suv:       { type: 'sawtooth', baseFreq: 38, spanFreq: 74,  baseGain: 0.016, spanGain: 0.020 },
+    roadster:  { type: 'sawtooth', baseFreq: 58, spanFreq: 118, baseGain: 0.016, spanGain: 0.025 },
+    hyper:     { type: 'sawtooth', baseFreq: 68, spanFreq: 152, baseGain: 0.018, spanGain: 0.028 },
+    superbike: { type: 'sawtooth', baseFreq: 96, spanFreq: 205, baseGain: 0.016, spanGain: 0.025 },
+    cruiser:   { type: 'triangle', baseFreq: 34, spanFreq: 68,  baseGain: 0.020, spanGain: 0.024 }
+  };
+
   const MASIL_BASE_URL = 'https://kiuza1004.github.io/masil-music/';
   const MASIL_CATALOG_URL = `${MASIL_BASE_URL}songs.json`;
 
@@ -71,6 +81,7 @@
       this.bgmStep = 0;
       this.bgmTimerId = null;
       this.initialized = false;
+      this.engineProfileKey = 'gt';
 
       this._initMp3Tracks();
       this._initMasilAudio();
@@ -594,6 +605,13 @@
       osc.stop(startTime + duration + 0.03);
     }
 
+    setVehicleProfile(profileKey) {
+      this.engineProfileKey = ENGINE_PROFILES[profileKey] ? profileKey : 'gt';
+      if (this.initialized && this.engineOsc) {
+        this.engineOsc.type = ENGINE_PROFILES[this.engineProfileKey].type;
+      }
+    }
+
     updateEngine(speedRatio, isRunning) {
       if (!this.initialized || !this.ctx || !this.engineOsc || !this.engineGain) return;
       const now = this.ctx.currentTime;
@@ -603,9 +621,13 @@
         return;
       }
 
+      const prof = ENGINE_PROFILES[this.engineProfileKey] || ENGINE_PROFILES.gt;
+      if (this.engineOsc.type !== prof.type) {
+        this.engineOsc.type = prof.type;
+      }
       const clamped = Math.max(0, Math.min(1, speedRatio));
-      const targetFreq = 46 + clamped * 105;
-      const targetGain = 0.016 + clamped * 0.024;
+      const targetFreq = prof.baseFreq + clamped * prof.spanFreq;
+      const targetGain = prof.baseGain + clamped * prof.spanGain;
 
       this.engineOsc.frequency.setTargetAtTime(targetFreq, now, 0.06);
       this.engineGain.gain.setTargetAtTime(targetGain, now, 0.08);

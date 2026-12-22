@@ -9,8 +9,8 @@
    * 게임 물리, 모션캡쳐 보정, 도로 규격 상수 모음
    */
   const GAME_CONFIG = {
-    APP_VERSION: 'v2.4.4',
-    BUILD_LABEL: '신호 주기 단축(주행 중심) · 좌회전 보행자 비충돌 · 상세 사용설명서',
+    APP_VERSION: 'v2.5.0',
+    BUILD_LABEL: '럭셔리카 5종·오토바이 2종 차고 선택 · 주행 중심 신호 주기 · 마실뮤직',
     IS_MOBILE: Boolean(isMobileDevice),
 
     // 고속도로 규격 및 물리 (4.8km 장거리 곡선·쉼터·휴게소 코스)
@@ -68,6 +68,7 @@
 
     STORAGE_BEST_KEY: 'motion_driver1_best_score',
     STORAGE_CITY_BEST_KEY: 'motion_driver1_city_best_score',
+    STORAGE_VEHICLE_KEY: 'motion_driver1_vehicle',
 
     // 일반 도심 사거리 정밀 주행 파라미터 (무한 순환 격자 + 넓은 30m 왕복 4차선 대로)
     CITY: {

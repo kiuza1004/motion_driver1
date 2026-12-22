@@ -55,6 +55,10 @@
       cameraErrorBox: document.getElementById('camera-error-box'),
 
       courseModeSelect: document.getElementById('select-course-mode'),
+      vehicleSelect: document.getElementById('select-vehicle-id'),
+      vehicleFilterTabs: document.getElementById('vehicle-filter-tabs'),
+      vehiclePickerGrid: document.getElementById('vehicle-picker-grid'),
+      vehicleSpecDesc: document.getElementById('vehicle-spec-desc'),
       handModeSelect: document.getElementById('select-hand-mode'),
       accelModeGroup: document.getElementById('accel-mode-group'),
       accelModeSelect: document.getElementById('select-accel-mode'),
@@ -128,9 +132,120 @@
     let mapVisible = true;
     let camVisible = true;
     let lkaEnabled = true;
+    const storageVehicleKey = global.GAME_CONFIG.STORAGE_VEHICLE_KEY || 'motion_driver1_vehicle';
+    let selectedVehicleId = 'luxury_gt';
+    let vehicleFilter = 'all';
+    try {
+      const savedVeh = global.localStorage.getItem(storageVehicleKey);
+      if (savedVeh) selectedVehicleId = savedVeh;
+    } catch (err) {
+      // 무시
+    }
+    if (global.VehicleBuilder) {
+      selectedVehicleId = global.VehicleBuilder.getVehicleMeta(selectedVehicleId).id;
+    }
+    if (dom.vehicleSelect) dom.vehicleSelect.value = selectedVehicleId;
+    sound.setVehicleProfile(
+      global.VehicleBuilder ? global.VehicleBuilder.getVehicleMeta(selectedVehicleId).engineProfile : 'gt'
+    );
+
+    function renderVehiclePicker() {
+      const catalog = global.VehicleBuilder ? global.VehicleBuilder.CATALOG : [];
+      if (!dom.vehiclePickerGrid || !catalog.length) return;
+
+      const filtered = vehicleFilter === 'all'
+        ? catalog
+        : catalog.filter((v) => v.category === vehicleFilter);
+
+      dom.vehiclePickerGrid.innerHTML = '';
+      const frag = document.createDocumentFragment();
+      filtered.forEach((v) => {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'vehicle-card' + (v.id === selectedVehicleId ? ' selected' : '');
+        card.dataset.vehicleId = v.id;
+        card.setAttribute('role', 'option');
+        card.setAttribute('aria-selected', v.id === selectedVehicleId ? 'true' : 'false');
+
+        const top = document.createElement('div');
+        top.className = 'vehicle-card-top';
+
+        const icon = document.createElement('span');
+        icon.className = 'vehicle-card-icon';
+        icon.textContent = v.icon;
+
+        const badge = document.createElement('span');
+        badge.className = 'vehicle-card-badge' + (v.isMoto ? ' moto' : '');
+        badge.textContent = v.badge;
+
+        top.appendChild(icon);
+        top.appendChild(badge);
+
+        const title = document.createElement('div');
+        title.className = 'vehicle-card-name';
+        title.textContent = v.shortName;
+
+        card.appendChild(top);
+        card.appendChild(title);
+        frag.appendChild(card);
+      });
+      dom.vehiclePickerGrid.appendChild(frag);
+      const selectedCard = dom.vehiclePickerGrid.querySelector('.vehicle-card.selected');
+      if (selectedCard && typeof selectedCard.scrollIntoView === 'function') {
+        selectedCard.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+
+      const meta = global.VehicleBuilder.getVehicleMeta(selectedVehicleId);
+      if (dom.vehicleSpecDesc) {
+        dom.vehicleSpecDesc.textContent = `${meta.name} (${meta.categoryLabel}) · ${meta.desc}`;
+      }
+    }
+
+    function applySelectedVehicle(vehicleId) {
+      const meta = global.VehicleBuilder
+        ? global.VehicleBuilder.getVehicleMeta(vehicleId)
+        : { id: vehicleId || 'luxury_gt', engineProfile: 'gt' };
+      selectedVehicleId = meta.id;
+      if (dom.vehicleSelect) dom.vehicleSelect.value = selectedVehicleId;
+      try {
+        global.localStorage.setItem(storageVehicleKey, selectedVehicleId);
+      } catch (err) {
+        // 무시
+      }
+      sound.setVehicleProfile(meta.engineProfile);
+      if (game && typeof game.setVehicle === 'function') {
+        game.setVehicle(selectedVehicleId);
+      }
+      renderVehiclePicker();
+    }
+
+    renderVehiclePicker();
+    if (dom.vehicleFilterTabs) {
+      dom.vehicleFilterTabs.addEventListener('click', (e) => {
+        const btn = e.target.closest('.vehicle-tab-btn');
+        if (!btn) return;
+        vehicleFilter = btn.dataset.filter || 'all';
+        dom.vehicleFilterTabs.querySelectorAll('.vehicle-tab-btn').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+        renderVehiclePicker();
+      });
+    }
+    if (dom.vehiclePickerGrid) {
+      dom.vehiclePickerGrid.addEventListener('click', (e) => {
+        const card = e.target.closest('.vehicle-card');
+        if (!card || !card.dataset.vehicleId) return;
+        applySelectedVehicle(card.dataset.vehicleId);
+      });
+    }
+    if (dom.vehicleSelect) {
+      dom.vehicleSelect.addEventListener('change', () => {
+        applySelectedVehicle(dom.vehicleSelect.value);
+      });
+    }
 
     // 버전 표시 및 모바일 기본 세팅 동기화
-    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.4.4';
+    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.5.0';
     const buildLabel = global.GAME_CONFIG.BUILD_LABEL || '';
     if (dom.hudVersionTag) dom.hudVersionTag.textContent = appVer;
     if (dom.startVersionBadge) dom.startVersionBadge.textContent = appVer;
@@ -218,6 +333,7 @@
 
     function buildGameCallbacks() {
       return {
+        vehicleId: selectedVehicleId,
         onHudUpdate: (data) => {
           setCachedText(dom.hudScore, 'score', data.score.toLocaleString());
           setCachedText(dom.hudDistance, 'distance', `${data.distance.toLocaleString()} m`);

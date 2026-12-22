@@ -3,21 +3,22 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>Motion Driver 1 (v2.4.4) - 모션캡쳐 3D 드라이브 게임</title>
-  <link rel="stylesheet" href="css/style.css?v=2.4.4" />
+  <title>Motion Driver 1 (v2.5.0) - 모션캡쳐 3D 드라이브 게임</title>
+  <link rel="stylesheet" href="css/style.css?v=2.5.0" />
 
   <!-- 하위 호환성과 안정성이 검증된 오픈소스 라이브러리 (비용 0원) -->
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js" crossorigin="anonymous" defer></script>
 
-  <script src="js/config.js?v=2.4.4" defer></script>
-  <script src="js/assets.js?v=2.4.4" defer></script>
-  <script src="js/audio.js?v=2.4.4" defer></script>
-  <script src="js/motion.js?v=2.4.4" defer></script>
-  <script src="js/game.js?v=2.4.4" defer></script>
-  <script src="js/city_game.js?v=2.4.4" defer></script>
-  <script src="js/main.js?v=2.4.4" defer></script>
+  <script src="js/config.js?v=2.5.0" defer></script>
+  <script src="js/assets.js?v=2.5.0" defer></script>
+  <script src="js/vehicles.js?v=2.5.0" defer></script>
+  <script src="js/audio.js?v=2.5.0" defer></script>
+  <script src="js/motion.js?v=2.5.0" defer></script>
+  <script src="js/game.js?v=2.5.0" defer></script>
+  <script src="js/city_game.js?v=2.5.0" defer></script>
+  <script src="js/main.js?v=2.5.0" defer></script>
 </head>
 <body>
   <!-- 3D 게임 캔버스 컨테이너 -->
@@ -46,7 +47,7 @@
     </div>
     <div class="hud-actions">
       <span id="hud-fps-tag" class="hud-fps-tag">60 FPS</span>
-      <span id="hud-version-tag" class="hud-version-tag">v2.4.4</span>
+      <span id="hud-version-tag" class="hud-version-tag">v2.5.0</span>
       <button id="btn-music-picker" class="music-picker-btn" title="마실뮤직·배경음악 선곡 (단축키 M)">🎧 <span id="hud-music-title">선곡</span></button>
       <button id="btn-music-next" class="icon-btn" title="다음 곡으로 전환 (단축키 N)">⏭</button>
       <button id="btn-lka" class="icon-btn" title="차선 이탈 방지 & 회전 보조 켜기/끄기">🛣️</button>
@@ -166,11 +167,11 @@
     <div class="modal-card">
       <div class="modal-top-badges">
         <div class="badge">MOTION CAPTURE 3D</div>
-        <div id="start-version-badge" class="version-pill">v2.4.4</div>
+        <div id="start-version-badge" class="version-pill">v2.5.0</div>
         <div id="mobile-mode-badge" class="mobile-pill hidden">📱 모바일 고속</div>
       </div>
       <h1>MOTION DRIVER 1</h1>
-      <div id="start-build-meta" class="build-meta">v2.4.4 · 신호 주기 단축(주행 중심) · 좌회전 보행자 비충돌 · 상세 사용설명서</div>
+      <div id="start-build-meta" class="build-meta">v2.5.0 · 럭셔리카 5종·오토바이 2종 차고 선택 · 주행 중심 신호 주기 · 마실뮤직</div>
       <p class="subtitle">끝없이 이어지는 무한 도심 사거리와 4.8km 곡선 고속도로를 모션캡쳐·터치·자이로로 주행하세요.</p>
 
       <div class="settings-grid">
@@ -180,6 +181,27 @@
             <option value="city" selected>도심 사거리 주행 (무한 순환 · 넓은 30m 4차선 · 4구 신호등)</option>
             <option value="highway">고속도로 장거리 주행 (4.8km 곡선 · 터널 · 졸음쉼터 · 휴게소)</option>
           </select>
+        </div>
+        <div class="setting-group vehicle-setting-group">
+          <div class="vehicle-label-row">
+            <label for="select-vehicle-id">차종 선택</label>
+            <div id="vehicle-filter-tabs" class="vehicle-filter-tabs" role="tablist" aria-label="차종 분류">
+              <button type="button" class="vehicle-tab-btn active" data-filter="all">전체 7</button>
+              <button type="button" class="vehicle-tab-btn" data-filter="luxury">🚘 럭셔리카 5</button>
+              <button type="button" class="vehicle-tab-btn" data-filter="motorcycle">🏍️ 오토바이 2</button>
+            </div>
+          </div>
+          <select id="select-vehicle-id" class="hidden" aria-label="차종 선택">
+            <option value="luxury_gt" selected>시그니처 GT 쿠페 (럭셔리카)</option>
+            <option value="luxury_sedan">프레스티지 리무진 (럭셔리카)</option>
+            <option value="luxury_suv">플래그십 럭셔리 SUV (럭셔리카)</option>
+            <option value="luxury_roadster">오픈톱 로드스터 (럭셔리카)</option>
+            <option value="luxury_hyper">하이퍼 럭셔리 쿠페 (럭셔리카)</option>
+            <option value="moto_superbike">슈퍼스포츠 바이크 (오토바이)</option>
+            <option value="moto_cruiser">럭셔리 투어링 바이크 (오토바이)</option>
+          </select>
+          <div id="vehicle-picker-grid" class="vehicle-picker-grid" role="listbox" aria-label="차종 목록"></div>
+          <div id="vehicle-spec-desc" class="vehicle-spec-desc">균형 잡힌 럭셔리 스포츠 쿠페 (정밀 핸들링 · 기본 기준 물리)</div>
         </div>
         <div class="setting-group">
           <label for="select-hand-mode">운전 모드</label>
@@ -206,14 +228,14 @@
             <option value="high">고품질 모드 (전체 3D 소품 · 고사양 PC 전용)</option>
           </select>
         </div>
-        <div class="setting-group">
+        <div class="setting-group setting-group-full">
           <label for="range-sensitivity">핸들 민감도: <strong id="sensitivity-value">1.0x</strong></label>
           <input id="range-sensitivity" type="range" min="0.6" max="1.8" step="0.1" value="1.0" />
         </div>
       </div>
 
-      <details id="guide-details" class="guide-details" open>
-        <summary>조작 방법 보기</summary>
+      <details id="guide-details" class="guide-details">
+        <summary>간단 조작 요약 보기</summary>
         <div id="guide-box" class="guide-box">
           <div id="guide-steer"><strong>양손 조향:</strong> 양손으로 가상 핸들을 잡듯 좌우로 기울이기</div>
           <div id="guide-pedal"><strong>가속/정차:</strong> 주먹 쥐기(출발·가속) · 양손 펴기(브레이크·0km/h 완전 정차)</div>
@@ -275,6 +297,7 @@
           <h3>1. 시작 전 설정 안내</h3>
           <ul>
             <li><strong>주행 코스:</strong> 끝없이 이어지는 <code>도심 사거리 주행</code>(30m 4차선·신호등·좌/우회전)과 <code>고속도로 장거리 주행</code>(4.8km 곡선·터널·졸음쉼터·휴게소) 중 선택합니다.</li>
+            <li><strong>차종 선택 (럭셔리카 5종 · 오토바이 2종):</strong> GT 쿠페·프레스티지 리무진·럭셔리 SUV·오픈톱 로드스터·하이퍼카·슈퍼스포츠 바이크·크루저 바이크 중 원하는 차종을 고르면 배경 3D 모델·가속력·엔진 사운드가 즉시 전환되며, 오토바이는 코너 기울기(린앵글)와 좁은 차폭 회피가 적용됩니다.</li>
             <li><strong>운전 모드:</strong> PC 웹캠(<code>양손 모션</code> / <code>한손 모션</code>), 스마트폰(<code>터치 패드</code> / <code>자이로 기울기</code>), <code>키보드 모드</code>를 지원합니다. (모바일 접속 시 자동으로 터치 모드 및 고속 경량 품질로 설정됩니다.)</li>
             <li><strong>가속 / 정차 방식 (모션 모드):</strong> <code>수동 제어</code>(주먹=가속, 손펴기=브레이크) 또는 <code>자동 서행</code>(자동 순항 중 손펴기로만 감속·정차)을 선택합니다.</li>
             <li><strong>그래픽 품질 &amp; 민감도:</strong> 기기 사양에 따라 <code>자동 최적화</code>·<code>초고속 경량 모드</code>·<code>고품질 모드</code>를 선택하고, 핸들 민감도(<code>0.6x~1.8x</code>)를 조절하세요.</li>

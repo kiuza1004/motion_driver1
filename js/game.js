@@ -100,7 +100,13 @@
       this.minimapCounter = 0;
 
       this.playerCar = null;
+      this.frontWheelPivots = [];
+      this.playerSpinWheels = [];
       this.brakeLightMat = null;
+      this.leftBlinkerMat = null;
+      this.rightBlinkerMat = null;
+      this.vehicleId = (callbacks && callbacks.vehicleId) || 'luxury_gt';
+      this.vehicleMeta = this._resolveVehicleMeta(this.vehicleId);
 
       // 동적 곡선 리본 메시들
       this.roadMesh = null;
@@ -757,11 +763,67 @@
       }
     }
 
+    _resolveVehicleMeta(vehicleId) {
+      if (global.VehicleBuilder && typeof global.VehicleBuilder.getVehicleMeta === 'function') {
+        return global.VehicleBuilder.getVehicleMeta(vehicleId);
+      }
+      return {
+        id: vehicleId || 'luxury_gt',
+        isMoto: false,
+        accelMult: 1.0,
+        maxSpeedMult: 1.0,
+        steerMult: 1.0,
+        leanScale: 0.07,
+        camHeightHw: 4.6,
+        camDistHw: 9.2,
+        hwHalfWidth: 1.0
+      };
+    }
+
+    setVehicle(vehicleId) {
+      this.vehicleId = vehicleId || 'luxury_gt';
+      this.vehicleMeta = this._resolveVehicleMeta(this.vehicleId);
+      this._buildPlayerCar();
+      if (this.playerCar) {
+        this.playerCar.position.set(this.playerX, 0, 0);
+        this.playerCar.rotation.set(0, 0, 0);
+      }
+      if (this.scene && this.camera && this.renderer) {
+        const vm = this.vehicleMeta;
+        const aheadPt = this._projectPoint(32, this.playerX * 0.45, 1.3);
+        this.camera.position.set(this.playerX * 0.72, vm.camHeightHw, vm.camDistHw);
+        this.camera.lookAt(aheadPt.x, aheadPt.y, aheadPt.z);
+        this.renderer.render(this.scene, this.camera);
+      }
+    }
+
     _buildPlayerCar() {
       const THREE = global.THREE;
+      if (this.playerCar && this.scene) {
+        this.scene.remove(this.playerCar);
+      }
+
+      if (global.VehicleBuilder && typeof global.VehicleBuilder.buildPlayerVehicle === 'function') {
+        const built = global.VehicleBuilder.buildPlayerVehicle(this.vehicleId, {
+          isLightweight: this.isLightweight
+        });
+        this.vehicleMeta = built.meta;
+        this.brakeLightMat = built.brakeLightMat;
+        this.leftBlinkerMat = built.leftBlinkerMat;
+        this.rightBlinkerMat = built.rightBlinkerMat;
+        this.frontWheelPivots = built.steerPivots;
+        this.playerSpinWheels = built.spinWheels;
+        this.playerCar = built.root;
+        this.playerCar.position.set(this.playerX, 0, 0);
+        this.scene.add(this.playerCar);
+        return;
+      }
+
       const assets = global.AssetManager;
       const car = new THREE.Group();
       this.brakeLightMat = new THREE.MeshBasicMaterial({ color: 0x991b1b });
+      this.frontWheelPivots = [];
+      this.playerSpinWheels = [];
 
       const customCar = assets ? assets.cloneModel('player_car') : null;
       if (customCar) {
@@ -1219,6 +1281,9 @@
       }
       this.smoothBrake = stepPedal(this.smoothBrake, rawBrake, brakeRampUp);
 
+      const vm = this.vehicleMeta || { accelMult: 1, maxSpeedMult: 1, steerMult: 1, leanScale: 0.07, camHeightHw: 4.6, camDistHw: 9.2, hwHalfWidth: 1.0 };
+      const vehicleMaxSpeed = this.cfg.MAX_SPEED * vm.maxSpeedMult;
+
       let targetAccel = 0;
       if (this.smoothBrake > 0.05) {
         const minEase = 0.82 + 0.18 * Math.min(1, Math.max(0, this.speed - effectiveMinSpeed) / 4);
@@ -1226,16 +1291,17 @@
       } else if (this.smoothThrottle > 0.05) {
         const speedKmh = Math.max(0, this.speed) * this.cfg.SPEED_TO_KMH;
         const launchLimitKmh = this.cfg.LAUNCH_SPEED_KMH || 30;
-        const launchAccel = this.cfg.LAUNCH_ACCEL_RATE || this.cfg.ACCEL_RATE;
-        let effectiveAccelRate = this.cfg.ACCEL_RATE;
+        const launchAccel = (this.cfg.LAUNCH_ACCEL_RATE || this.cfg.ACCEL_RATE) * vm.accelMult;
+        const baseAccel = this.cfg.ACCEL_RATE * vm.accelMult;
+        let effectiveAccelRate = baseAccel;
         if (speedKmh < launchLimitKmh) {
           const blendStartKmh = Math.max(0, launchLimitKmh - 6);
           const blend = speedKmh <= blendStartKmh
             ? 0
             : (speedKmh - blendStartKmh) / (launchLimitKmh - blendStartKmh);
-          effectiveAccelRate = launchAccel * (1 - blend) + this.cfg.ACCEL_RATE * blend;
+          effectiveAccelRate = launchAccel * (1 - blend) + baseAccel * blend;
         }
-        const topEase = Math.min(1, Math.max(0.15, (this.cfg.MAX_SPEED - this.speed) / 10));
+        const topEase = Math.min(1, Math.max(0.15, (vehicleMaxSpeed - this.speed) / 10));
         targetAccel = effectiveAccelRate * this.smoothThrottle * topEase;
       } else if (isInRestBay) {
         // 쉼터 내부에서는 자연스럽게 서행/정차
@@ -1252,17 +1318,17 @@
       const jerkAlpha = Math.min(1, smoothRate * clampedDt);
       this.currentAccel += (targetAccel - this.currentAccel) * jerkAlpha;
       this.speed += this.currentAccel * clampedDt;
-      this.speed = Math.max(effectiveMinSpeed, Math.min(this.cfg.MAX_SPEED, this.speed));
+      this.speed = Math.max(effectiveMinSpeed, Math.min(vehicleMaxSpeed, this.speed));
 
       this.brakeLightMat.color.setHex(this.smoothBrake > 0.1 || this.speed < 0.5 ? 0xff1e42 : 0x7f1d1d);
 
       // 2. 좌우 조향 + 곡선 고속도로 원심력 드리프트 + 차선 이탈 방지(LKA)
       const { curv } = this._getCurvatureAndSlope(this.playerS);
-      const speedFactor = 0.55 + (this.speed / this.cfg.MAX_SPEED) * 0.6;
+      const speedFactor = 0.55 + (this.speed / vehicleMaxSpeed) * 0.6;
       const centrifugalDrift = curv * this.speed * this.speed * 0.055;
       const rawSteer = Math.max(-1, Math.min(1, input.steer || 0));
 
-      let lateralDeltaX = rawSteer * this.cfg.LATERAL_SPEED * speedFactor - centrifugalDrift;
+      let lateralDeltaX = rawSteer * this.cfg.LATERAL_SPEED * speedFactor * vm.steerMult - centrifugalDrift;
       let visualSteer = rawSteer;
 
       if (!this.lkaEnabled) {
@@ -1295,7 +1361,25 @@
 
       this.playerCar.position.set(this.playerX, 0, 0);
       this.playerCar.rotation.y = -visualSteer * 0.14;
-      this.playerCar.rotation.z = -visualSteer * 0.07;
+      this.playerCar.rotation.z = -visualSteer * (vm.isMoto ? vm.leanScale : 0.07);
+      if (this.frontWheelPivots && this.frontWheelPivots.length) {
+        for (let i = 0; i < this.frontWheelPivots.length; i += 1) {
+          this.frontWheelPivots[i].rotation.y = -visualSteer * 0.28;
+        }
+      }
+      if (this.playerSpinWheels && this.playerSpinWheels.length && this.speed > 0.2) {
+        const spin = -(this.speed * clampedDt) / 0.36;
+        for (let i = 0; i < this.playerSpinWheels.length; i += 1) {
+          this.playerSpinWheels[i].rotation.x += spin;
+        }
+      }
+      const blinkOn = Math.floor(this.simTime * 4) % 2 === 0;
+      if (this.leftBlinkerMat) {
+        this.leftBlinkerMat.color.setHex(visualSteer < -0.22 && blinkOn ? 0xfbbf24 : 0x78350f);
+      }
+      if (this.rightBlinkerMat) {
+        this.rightBlinkerMat.color.setHex(visualSteer > 0.22 && blinkOn ? 0xfbbf24 : 0x78350f);
+      }
 
       // 3. 졸음쉼터 / 대형 휴게소 휴식·정비 보너스 체크
       if (isInRestBay && this.speed < 9.5 && !this.restedZonesThisLap.has(activeRestZone.id)) {
@@ -1362,8 +1446,8 @@
 
       const aheadPt = this._projectPoint(32, this.playerX * 0.45, 1.3);
       this.camera.position.x += (this.playerX * 0.72 - this.camera.position.x) * 0.14 + shakeX;
-      this.camera.position.y = 4.6 + shakeY;
-      this.camera.position.z = 9.2;
+      this.camera.position.y = vm.camHeightHw + shakeY;
+      this.camera.position.z = vm.camDistHw;
       this.camera.lookAt(aheadPt.x, aheadPt.y, aheadPt.z);
 
       this.renderer.render(this.scene, this.camera);
@@ -1410,8 +1494,9 @@
 
         const dx = Math.abs(tc.laneX - this.playerX);
         const dz = Math.abs(tc.ds);
+        const playerHalfW = this.vehicleMeta ? this.vehicleMeta.hwHalfWidth : 1.0;
 
-        if (dx < 1.0 + tc.halfWidth - 0.25 && dz < 2.1 + tc.halfLength - 0.35) {
+        if (dx < playerHalfW + tc.halfWidth - 0.25 && dz < 2.1 + tc.halfLength - 0.35) {
           if (this.invulnerableTimer <= 0) {
             this._handleCollision(i);
             continue;

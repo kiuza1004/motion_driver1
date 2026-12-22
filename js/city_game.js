@@ -85,9 +85,12 @@
 
       this.playerCar = null;
       this.frontWheelPivots = [];
+      this.playerSpinWheels = [];
       this.brakeLightMat = null;
       this.leftBlinkerMat = null;
       this.rightBlinkerMat = null;
+      this.vehicleId = (callbacks && callbacks.vehicleId) || 'luxury_gt';
+      this.vehicleMeta = this._resolveVehicleMeta(this.vehicleId);
       this.navBeacon = null;
 
       // 카메라 스무딩용 상태
@@ -1273,8 +1276,59 @@
       }
     }
 
+    _resolveVehicleMeta(vehicleId) {
+      if (global.VehicleBuilder && typeof global.VehicleBuilder.getVehicleMeta === 'function') {
+        return global.VehicleBuilder.getVehicleMeta(vehicleId);
+      }
+      return {
+        id: vehicleId || 'luxury_gt',
+        isMoto: false,
+        accelMult: 1.0,
+        maxSpeedMult: 1.0,
+        steerMult: 1.0,
+        leanScale: 0.08,
+        camDistCity: 9.8,
+        camHeightCity: 4.9,
+        halfWidthCity: 1.15,
+        aiHitDist: 2.65
+      };
+    }
+
+    setVehicle(vehicleId) {
+      this.vehicleId = vehicleId || 'luxury_gt';
+      this.vehicleMeta = this._resolveVehicleMeta(this.vehicleId);
+      this._buildPlayerCar();
+      if (this.playerCar) {
+        this.playerCar.position.set(this.carX, 0, this.carZ);
+        this.playerCar.rotation.set(0, this.carYaw, 0);
+      }
+      if (this.scene && this.camera && this.renderer) {
+        this._updateCamera(0.05);
+        this.renderer.render(this.scene, this.camera);
+      }
+    }
+
     _buildPlayerCar() {
       const THREE = global.THREE;
+      if (this.playerCar && this.scene) {
+        this.scene.remove(this.playerCar);
+      }
+
+      if (global.VehicleBuilder && typeof global.VehicleBuilder.buildPlayerVehicle === 'function') {
+        const built = global.VehicleBuilder.buildPlayerVehicle(this.vehicleId, {
+          isLightweight: this.isLightweight
+        });
+        this.vehicleMeta = built.meta;
+        this.brakeLightMat = built.brakeLightMat;
+        this.leftBlinkerMat = built.leftBlinkerMat;
+        this.rightBlinkerMat = built.rightBlinkerMat;
+        this.frontWheelPivots = built.steerPivots;
+        this.playerSpinWheels = built.spinWheels;
+        this.playerCar = built.root;
+        this.scene.add(this.playerCar);
+        return;
+      }
+
       const assets = global.AssetManager;
       const car = new THREE.Group();
 
@@ -1282,6 +1336,7 @@
       this.leftBlinkerMat = new THREE.MeshBasicMaterial({ color: 0x78350f });
       this.rightBlinkerMat = new THREE.MeshBasicMaterial({ color: 0x78350f });
       this.frontWheelPivots = [];
+      this.playerSpinWheels = [];
 
       const customCar = assets ? assets.cloneModel('player_car') : null;
       if (customCar) {
@@ -1638,6 +1693,10 @@
       const isReversing = this.smoothReverse > 0.05 && !isBraking;
       const isThrottling = this.smoothThrottle > 0.05 && !isBraking;
 
+      const vm = this.vehicleMeta || { accelMult: 1, maxSpeedMult: 1, steerMult: 1, leanScale: 0.08 };
+      const vehicleMaxSpeed = this.cfg.MAX_SPEED * vm.maxSpeedMult;
+      const vehicleAutoSpeed = this.cfg.AUTO_CRUISE_SPEED * Math.min(1.06, vm.maxSpeedMult);
+
       let targetAccel = 0;
       if (isBraking) {
         const absSpd = Math.abs(this.speed);
@@ -1654,19 +1713,20 @@
           targetAccel = -this.cfg.ACCEL_RATE * 0.72 * this.smoothReverse * revEase;
         }
       } else if (isThrottling) {
-        const targetMax = input.autoAccel ? this.cfg.AUTO_CRUISE_SPEED : this.cfg.MAX_SPEED;
+        const targetMax = input.autoAccel ? vehicleAutoSpeed : vehicleMaxSpeed;
         if (this.speed < targetMax) {
           // 계기판 30 km/h 까지는 경쾌하게 출발하고, 30 km/h 이후에는 기존 부드러운 가속 곡선 유지
           const speedKmh = Math.max(0, this.speed) * 3.6;
           const launchLimitKmh = this.cfg.LAUNCH_SPEED_KMH || 30;
-          const launchAccel = this.cfg.LAUNCH_ACCEL_RATE || this.cfg.ACCEL_RATE;
-          let effectiveAccelRate = this.cfg.ACCEL_RATE;
+          const launchAccel = (this.cfg.LAUNCH_ACCEL_RATE || this.cfg.ACCEL_RATE) * vm.accelMult;
+          const baseAccel = this.cfg.ACCEL_RATE * vm.accelMult;
+          let effectiveAccelRate = baseAccel;
           if (speedKmh < launchLimitKmh) {
             const blendStartKmh = Math.max(0, launchLimitKmh - 6);
             const blend = speedKmh <= blendStartKmh
               ? 0
               : (speedKmh - blendStartKmh) / (launchLimitKmh - blendStartKmh);
-            effectiveAccelRate = launchAccel * (1 - blend) + this.cfg.ACCEL_RATE * blend;
+            effectiveAccelRate = launchAccel * (1 - blend) + baseAccel * blend;
           }
           const launchEase = 0.78 + 0.22 * Math.min(1, Math.max(0, this.speed) / 1.5);
           const topEase = Math.min(1, Math.max(0.12, (targetMax - this.speed) / 3.5));
@@ -1702,16 +1762,16 @@
         this.currentAccel = 0;
       }
 
-      this.speed = Math.max(this.cfg.REVERSE_MAX_SPEED, Math.min(this.cfg.MAX_SPEED, this.speed));
+      this.speed = Math.max(this.cfg.REVERSE_MAX_SPEED, Math.min(vehicleMaxSpeed, this.speed));
 
       // 2. 미세 조향 비선형 곡선 + 차선 이탈 방지(LKA) / 동일 차선 회전 보조 + Bicycle 모델 회전
       const rawSteer = Math.max(-1, Math.min(1, input.steer || 0));
       const shapedSteer = Math.sign(rawSteer) * Math.pow(Math.abs(rawSteer), this.cfg.STEER_CURVE_POWER);
 
       // 고속일수록 최대 조향각을 살짝 줄여 직진 안정성 확보, 저속에서는 풀락 90도 회전
-      const speedNorm = Math.min(1, Math.abs(this.speed) / this.cfg.MAX_SPEED);
+      const speedNorm = Math.min(1, Math.abs(this.speed) / vehicleMaxSpeed);
       const maxAngle = this.cfg.MAX_WHEEL_ANGLE_RAD * (1 - speedNorm * 0.32);
-      const manualWheelAngle = shapedSteer * maxAngle;
+      const manualWheelAngle = Math.max(-maxAngle, Math.min(maxAngle, shapedSteer * maxAngle * vm.steerMult));
       const targetWheelAngle = this._computeAdasWheelAngle(
         rawSteer,
         manualWheelAngle,
@@ -1724,9 +1784,15 @@
       this.currentWheelAngle +=
         (targetWheelAngle - this.currentWheelAngle) * Math.min(1, this.cfg.STEER_RESPONSE_SPEED * clampedDt);
 
-      // 앞바퀴 시각 회전 (정차 중에도 바퀴 각도 확인 가능)
+      // 앞바퀴 / 오토바이 포크 시각 회전 및 바퀴 구름 회전
       for (let i = 0; i < this.frontWheelPivots.length; i += 1) {
         this.frontWheelPivots[i].rotation.y = -this.currentWheelAngle;
+      }
+      if (this.playerSpinWheels && this.playerSpinWheels.length && Math.abs(this.speed) > 0.05) {
+        const rollDelta = -(this.speed * clampedDt) / 0.36;
+        for (let i = 0; i < this.playerSpinWheels.length; i += 1) {
+          this.playerSpinWheels[i].rotation.x += rollDelta;
+        }
       }
 
       // 정차 시 제자리 회전 없음! 이동 속도에 비례해 실제 차량 궤적으로 회전
@@ -1747,10 +1813,11 @@
       // 3. 인도(경계석) 및 외곽 경계 충돌 처리
       this._enforceRoadBounds(clampedDt);
 
-      // 4. 차량 시각 갱신 (브레이크등 + 회전 방향지시등)
+      // 4. 차량 시각 갱신 (브레이크등 + 회전 방향지시등 + 오토바이 코너 린각/자동차 롤링)
       this.playerCar.position.set(this.carX, 0, this.carZ);
       this.playerCar.rotation.y = this.carYaw;
-      this.playerCar.rotation.z = -this.currentWheelAngle * Math.min(1, Math.abs(this.speed) / 14) * 0.08;
+      this.playerCar.rotation.z =
+        -this.currentWheelAngle * Math.min(1, Math.abs(this.speed) / (vm.isMoto ? 9.5 : 14)) * vm.leanScale;
 
       this.brakeLightMat.color.setHex(isBraking || Math.abs(this.speed) < 0.2 ? 0xff1e42 : 0x7f1d1d);
       const blinkOn = Math.floor(this.simTime * 3.5) % 2 === 0;
@@ -2447,7 +2514,8 @@
     }
 
     _enforceRoadBounds(dt) {
-      const halfDrivable = this.cfg.ROAD_WIDTH / 2 - 1.15; // 확장 차폭 반영
+      const margin = this.vehicleMeta ? this.vehicleMeta.halfWidthCity : 1.15;
+      const halfDrivable = this.cfg.ROAD_WIDTH / 2 - margin; // 차종 폭 반영
 
       // 무한 순환 격자 기준 가장 가까운 세로 도로(x) 및 가로 도로(z)와의 거리 계산 (외곽 벽 없음)
       const nearX = this._nearestGridCoord(this.carX);
@@ -2628,10 +2696,11 @@
       if (this.invulnerableTimer > 0) return;
 
       // AI 차량 충돌 판정
+      const aiHitDist = this.vehicleMeta ? this.vehicleMeta.aiHitDist : 2.65;
       for (let i = 0; i < this.aiCars.length; i += 1) {
         const ai = this.aiCars[i];
         const dist = Math.hypot(ai.x - this.carX, ai.z - this.carZ);
-        if (dist < 2.65) {
+        if (dist < aiHitDist) {
           // 충돌 반발 및 잔여 가속도 초기화
           const pushX = (this.carX - ai.x) / Math.max(0.1, dist);
           const pushZ = (this.carZ - ai.z) / Math.max(0.1, dist);
@@ -2688,10 +2757,11 @@
       const fwdX = -Math.sin(this.carYaw);
       const fwdZ = -Math.cos(this.carYaw);
 
-      const camDist = 9.8 + (Math.abs(this.speed) / this.cfg.MAX_SPEED) * 1.5;
+      const vm = this.vehicleMeta || { camDistCity: 9.8, camHeightCity: 4.9 };
+      const camDist = vm.camDistCity + (Math.abs(this.speed) / this.cfg.MAX_SPEED) * 1.5;
       const desiredX = this.carX - fwdX * camDist;
       const desiredZ = this.carZ - fwdZ * camDist;
-      const desiredY = 4.9;
+      const desiredY = vm.camHeightCity;
 
       let shakeX = 0;
       let shakeY = 0;
