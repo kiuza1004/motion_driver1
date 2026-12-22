@@ -1457,7 +1457,7 @@ body {
   min-width: 0;
 }
 
-.showroom-apply-btn {
+.primary-btn.showroom-apply-btn {
   width: auto;
   flex-shrink: 0;
   padding: 11px 18px;
@@ -1588,7 +1588,7 @@ body {
     align-items: stretch;
   }
 
-  .showroom-apply-btn {
+  .primary-btn.showroom-apply-btn {
     width: 100%;
   }
 

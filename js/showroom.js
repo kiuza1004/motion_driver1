@@ -79,7 +79,7 @@
 
       // 원형 턴테이블 스테이지 & 스튜디오 바닥
       const studioFloor = new THREE.Mesh(
-        new THREE.CircleGeometry(14, 48),
+        new THREE.CircleGeometry(32, 48),
         new THREE.MeshLambertMaterial({ color: 0x0b162a })
       );
       studioFloor.rotation.x = -Math.PI / 2;
