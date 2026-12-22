@@ -121,7 +121,7 @@
     let lkaEnabled = true;
 
     // 버전 표시 및 모바일 기본 세팅 동기화
-    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.3.0';
+    const appVer = global.GAME_CONFIG.APP_VERSION || 'v2.4.0';
     const buildLabel = global.GAME_CONFIG.BUILD_LABEL || '';
     if (dom.hudVersionTag) dom.hudVersionTag.textContent = appVer;
     if (dom.startVersionBadge) dom.startVersionBadge.textContent = appVer;
@@ -162,61 +162,78 @@
       dom.cameraErrorBox.classList.remove('hidden');
     }
 
+    const hudCache = {
+      score: '', distance: '', lives: '', best: '', speed: '', steerDeg: '',
+      navIcon: '', navText: '', sig: '', sigLabel: '', missionType: '', lkaText: ''
+    };
+    function setCachedText(el, key, val) {
+      if (!el || hudCache[key] === val) return;
+      hudCache[key] = val;
+      el.textContent = val;
+    }
+
     function updateCityNavUi(cityNav) {
       if (!cityNav) return;
-      dom.navIcon.textContent = cityNav.icon;
-      dom.navText.textContent = cityNav.text;
+      setCachedText(dom.navIcon, 'navIcon', cityNav.icon);
+      setCachedText(dom.navText, 'navText', cityNav.text);
 
       const sig = cityNav.signal;
-      dom.sigRed.classList.toggle('on', sig === 'RED');
-      dom.sigYellow.classList.toggle('on', sig === 'YELLOW');
-      dom.sigLeft.classList.toggle('on', sig === 'LEFT' || sig === 'STRAIGHT_LEFT');
-      dom.sigGreen.classList.toggle('on', sig === 'STRAIGHT' || sig === 'STRAIGHT_LEFT');
-
-      if (sig === 'RED') {
-        dom.sigLabel.textContent = `적색 정지 (${cityNav.signalDist}m)`;
-      } else if (sig === 'YELLOW') {
-        dom.sigLabel.textContent = '황색 감속';
-      } else if (sig === 'STRAIGHT_LEFT') {
-        dom.sigLabel.textContent = '직좌 동시신호';
-      } else if (sig === 'LEFT') {
-        dom.sigLabel.textContent =
-          cityNav.missionType === 'STRAIGHT' ? '좌회전 전용 · 직진 대기' : '좌회전 신호 진행';
-      } else if (sig === 'STRAIGHT') {
-        dom.sigLabel.textContent =
-          cityNav.missionType === 'LEFT' ? '직진 신호 · 좌회전 대기' : '직진 녹색 진행';
-      } else {
-        dom.sigLabel.textContent = '주행 중';
+      if (hudCache.sig !== sig) {
+        hudCache.sig = sig;
+        dom.sigRed.classList.toggle('on', sig === 'RED');
+        dom.sigYellow.classList.toggle('on', sig === 'YELLOW');
+        dom.sigLeft.classList.toggle('on', sig === 'LEFT' || sig === 'STRAIGHT_LEFT');
+        dom.sigGreen.classList.toggle('on', sig === 'STRAIGHT' || sig === 'STRAIGHT_LEFT');
       }
+
+      let labelText = '주행 중';
+      if (sig === 'RED') {
+        labelText = `적색 정지 (${cityNav.signalDist}m)`;
+      } else if (sig === 'YELLOW') {
+        labelText = '황색 감속';
+      } else if (sig === 'STRAIGHT_LEFT') {
+        labelText = '직좌 동시신호';
+      } else if (sig === 'LEFT') {
+        labelText = cityNav.missionType === 'STRAIGHT' ? '좌회전 전용 · 직진 대기' : '좌회전 신호 진행';
+      } else if (sig === 'STRAIGHT') {
+        labelText = cityNav.missionType === 'LEFT' ? '직진 신호 · 좌회전 대기' : '직진 녹색 진행';
+      }
+      setCachedText(dom.sigLabel, 'sigLabel', labelText);
     }
 
     function updateHighwayNavUi(highwayNav) {
       if (!highwayNav) return;
-      dom.navIcon.textContent = highwayNav.icon;
-      dom.navText.textContent = highwayNav.text;
+      setCachedText(dom.navIcon, 'navIcon', highwayNav.icon);
+      setCachedText(dom.navText, 'navText', highwayNav.text);
     }
 
     function buildGameCallbacks() {
       return {
         onHudUpdate: (data) => {
-          dom.hudScore.textContent = data.score.toLocaleString();
-          dom.hudDistance.textContent = `${data.distance.toLocaleString()} m`;
-          dom.hudLives.textContent = '♥'.repeat(Math.max(0, data.lives)) || '—';
-          dom.hudBest.textContent = data.bestScore.toLocaleString();
-          dom.hudSpeed.textContent = String(data.speedKmh);
+          setCachedText(dom.hudScore, 'score', data.score.toLocaleString());
+          setCachedText(dom.hudDistance, 'distance', `${data.distance.toLocaleString()} m`);
+          setCachedText(dom.hudLives, 'lives', '♥'.repeat(Math.max(0, data.lives)) || '—');
+          setCachedText(dom.hudBest, 'best', data.bestScore.toLocaleString());
+          setCachedText(dom.hudSpeed, 'speed', String(data.speedKmh));
 
           dom.indGas.classList.toggle('active-gas', data.throttle > 0.1);
           dom.indBrake.classList.toggle('active-brake', data.brake > 0.1);
           if (dom.indLka) {
             dom.indLka.classList.toggle('active-lka', data.lkaMode === 'lka');
             dom.indLka.classList.toggle('active-turn', data.lkaMode === 'turn');
-            dom.indLka.textContent = data.lkaMode === 'off'
+            const lkaTxt = data.lkaMode === 'off'
               ? 'LKA OFF'
               : (data.lkaMode === 'turn' ? '회전 보조' : 'LKA');
+            setCachedText(dom.indLka, 'lkaText', lkaTxt);
           }
 
-          dom.wheelSvg.style.transform = `rotate(${data.steerDeg.toFixed(1)}deg)`;
-          dom.hudSteerDeg.textContent = `${Math.round(data.steerDeg)}°`;
+          const degRounded = Math.round(data.steerDeg);
+          const degText = `${degRounded}°`;
+          if (hudCache.steerDeg !== degText) {
+            hudCache.steerDeg = degText;
+            dom.wheelSvg.style.transform = `rotate(${degRounded}deg)`;
+            dom.hudSteerDeg.textContent = degText;
+          }
 
           if (data.cityNav) {
             updateCityNavUi(data.cityNav);

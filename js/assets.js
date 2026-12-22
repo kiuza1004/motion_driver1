@@ -103,13 +103,14 @@
       };
 
       const useLightShading = targetQuality !== 'high';
+      const maxTexSize = targetQuality === 'high' ? 1024 : 512;
 
       const modelPromises = modelEntries.map(([key, spec]) =>
         new Promise((resolve) => {
           gltfLoader.load(
             spec.path,
             (gltf) => {
-              this.models[key] = this._normalizeModel(gltf.scene, spec, useLightShading);
+              this.models[key] = this._normalizeModel(gltf.scene, spec, useLightShading, maxTexSize);
               report();
               resolve();
             },
@@ -128,6 +129,7 @@
           texLoader.load(
             url,
             (tex) => {
+              this._downscaleTexture(tex, maxTexSize);
               tex.wrapS = THREE.RepeatWrapping;
               tex.wrapT = THREE.RepeatWrapping;
               tex.encoding = THREE.sRGBEncoding;
@@ -156,17 +158,47 @@
       return this.loadingPromise;
     }
 
+    _downscaleTexture(tex, maxDim) {
+      if (!tex || !tex.image || typeof document === 'undefined') return tex;
+      const img = tex.image;
+      const w = img.width || img.videoWidth || 0;
+      const h = img.height || img.videoHeight || 0;
+      if (w <= maxDim && h <= maxDim) return tex;
+
+      const scale = maxDim / Math.max(w, h);
+      const nw = Math.max(64, Math.round(w * scale));
+      const nh = Math.max(64, Math.round(h * scale));
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = nw;
+        canvas.height = nh;
+        const ctx = canvas.getContext('2d');
+        if (ctx && typeof ctx.drawImage === 'function') {
+          ctx.drawImage(img, 0, 0, nw, nh);
+          tex.image = canvas;
+          tex.needsUpdate = true;
+        }
+      } catch (err) {
+        // 리사이즈 불가 시 원본 유지
+      }
+      return tex;
+    }
+
     /**
-     * 모델 바운딩 박스 기준 자동 스케일 + 바닥(y=0) 중앙 정렬 + 모바일/경량 PBR 머티리얼 최적화
+     * 모델 바운딩 박스 기준 자동 스케일 + 바닥(y=0) 중앙 정렬 + 텍스처 축소/경량 PBR 최적화
      */
-    _normalizeModel(rawScene, spec, lightweightShading) {
+    _normalizeModel(rawScene, spec, lightweightShading, maxTexSize) {
       const THREE = global.THREE;
       const wrapper = new THREE.Group();
+      const texLimit = maxTexSize || 512;
 
       rawScene.traverse((node) => {
         if (node.isMesh && node.material) {
           const mats = Array.isArray(node.material) ? node.material : [node.material];
           const updatedMats = mats.map((mat) => {
+            if (mat.map) {
+              this._downscaleTexture(mat.map, texLimit);
+            }
             if (lightweightShading) {
               // 모바일에서는 고비용 PBR 노멀/러프니스/메탈니스 맵을 해제하고 가벼운 Lambert 셰이더로 변환
               const lambert = new THREE.MeshLambertMaterial({

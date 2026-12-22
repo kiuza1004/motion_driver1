@@ -135,9 +135,33 @@
       this._buildNavBeacon();
       this._spawnAiCars();
       this._resetPlayerPose();
+      this._prewarmGpuAssets();
 
       this._onResize = this._handleResize.bind(this);
       global.addEventListener('resize', this._onResize);
+    }
+
+    _prewarmGpuAssets() {
+      if (!this.renderer) return;
+      if (typeof this.renderer.initTexture === 'function') {
+        this.scene.traverse((obj) => {
+          if (obj.material) {
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            mats.forEach((m) => { if (m && m.map) this.renderer.initTexture(m.map); });
+          }
+        });
+      }
+      if (typeof this.renderer.compile === 'function') {
+        const saved = [];
+        this.scene.traverse((obj) => {
+          saved.push([obj, obj.visible]);
+          obj.visible = true;
+        });
+        this.renderer.compile(this.scene, this.camera);
+        for (let i = 0; i < saved.length; i += 1) {
+          saved[i][0].visible = saved[i][1];
+        }
+      }
     }
 
     _initGridCoords() {
@@ -415,31 +439,40 @@
         this.ewRoadMeshes.push(ewRoad);
       }
 
-      // 3. 차선(중앙 황색 복선 + 백색 점선) & 교차로(횡단보도 + 정지선) InstancedMesh 일괄 배칭
+      // 3. 차선·횡단보도·정지선 공용 정적 메쉬 2개만 생성 (블록 이동 시 재빌드·GPU 재업로드 0ms!)
+      this.shared.yellowLineMat = yellowLineMat;
+      this.shared.whiteLineMat = whiteLineMat;
       const segLen = spacing - roadW - 14;
-      const centerGeo = new THREE.PlaneGeometry(0.24, segLen);
-      centerGeo.rotateX(-Math.PI / 2);
-      const dashGeo = new THREE.PlaneGeometry(0.2, 3.8);
-      dashGeo.rotateX(-Math.PI / 2);
+      const midOff = spacing * 0.5;
 
-      const maxCenters = nGrid * nGrid * 4 + 16;
-      this.centerInst = new THREE.InstancedMesh(centerGeo, yellowLineMat, maxCenters);
+      const yellowQuads = [];
+      [-0.17, 0.17].forEach((off) => {
+        yellowQuads.push({ x: off, z: midOff, y: 0.02, sx: 0.24, sz: segLen });
+        yellowQuads.push({ x: midOff, z: off, y: 0.02, sx: segLen, sz: 0.24 });
+      });
+      this.shared.tileYellowGeo = this._buildMergedQuadsGeo(yellowQuads);
 
-      const dashSteps = Math.floor((segLen - 6) / 7) + 2;
-      const maxDashes = nGrid * nGrid * 4 * dashSteps + 32;
-      this.dashInst = new THREE.InstancedMesh(dashGeo, whiteLineMat, maxDashes);
-
-      const stripeGeo = new THREE.PlaneGeometry(0.85, 3.4);
-      stripeGeo.rotateX(-Math.PI / 2);
-      const stopLineGeo = new THREE.PlaneGeometry(halfRoad - 1.2, 0.55);
-      stopLineGeo.rotateX(-Math.PI / 2);
-
-      const stripeSteps = Math.floor((halfRoad * 2 - 2.8) / 1.8) + 2;
-      const maxStripes = nGrid * nGrid * 4 * stripeSteps + 64;
-      this.stripeInst = new THREE.InstancedMesh(stripeGeo, whiteLineMat, maxStripes);
-      this.stopInst = new THREE.InstancedMesh(stopLineGeo, whiteLineMat, nGrid * nGrid * 4 + 16);
-
-      this.scene.add(this.centerInst, this.dashInst, this.stripeInst, this.stopInst);
+      const whiteQuads = [];
+      for (let d = -segLen / 2 + 3; d <= segLen / 2 - 3; d += 7) {
+        [-this.cfg.LANE_WIDTH, this.cfg.LANE_WIDTH].forEach((laneOff) => {
+          whiteQuads.push({ x: laneOff, z: midOff + d, y: 0.02, sx: 0.2, sz: 3.8 });
+          whiteQuads.push({ x: midOff + d, z: laneOff, y: 0.02, sx: 3.8, sz: 0.2 });
+        });
+      }
+      for (let s = -halfRoad + 1.4; s <= halfRoad - 1.4; s += 1.8) {
+        [-halfRoad - 2.2, halfRoad + 2.2].forEach((zPos) => {
+          whiteQuads.push({ x: s, z: zPos, y: 0.025, sx: 0.85, sz: 3.4 });
+        });
+        [-halfRoad - 2.2, halfRoad + 2.2].forEach((xPos) => {
+          whiteQuads.push({ x: xPos, z: s, y: 0.025, sx: 3.4, sz: 0.85 });
+        });
+      }
+      const stopOffset = halfRoad + 4.8;
+      whiteQuads.push({ x: halfRoad / 2, z: stopOffset, y: 0.028, sx: halfRoad - 1.2, sz: 0.55 });
+      whiteQuads.push({ x: -halfRoad / 2, z: -stopOffset, y: 0.028, sx: halfRoad - 1.2, sz: 0.55 });
+      whiteQuads.push({ x: -stopOffset, z: halfRoad / 2, y: 0.028, sx: 0.55, sz: halfRoad - 1.2 });
+      whiteQuads.push({ x: stopOffset, z: -halfRoad / 2, y: 0.028, sx: 0.55, sz: halfRoad - 1.2 });
+      this.shared.tileWhiteGeo = this._buildMergedQuadsGeo(whiteQuads);
 
       // 4. 사거리 슬롯(64개), 한국형 도로명 표지판, 보행자 풀 생성
       this._buildIntersections(halfRoad);
@@ -447,101 +480,41 @@
       // 5. 도심 블록 슬롯(64개), 공원/광장/빌딩/상가 간판 변형 풀 생성
       this._buildBlocksAndSidewalks(halfRoad);
 
-      // 초기 타일 스트리밍 및 도로 마킹 배치
+      // 초기 타일 스트리밍 배치
       this._syncWorldStreaming(true);
     }
 
-    _rebuildRoadMarkings() {
-      if (!this.centerInst || !this.dashInst || !this.stripeInst || !this.stopInst) return;
+    _buildMergedQuadsGeo(quads) {
       const THREE = global.THREE;
-      const spacing = this.cfg.BLOCK_SIZE;
-      const roadW = this.cfg.ROAD_WIDTH;
-      const halfRoad = roadW / 2;
-      const segLen = spacing - roadW - 14;
-      const dummy = new THREE.Object3D();
+      const positions = new Float32Array(quads.length * 12);
+      const normals = new Float32Array(quads.length * 12);
+      const indices = [];
 
-      let cIdx = 0;
-      let dIdx = 0;
-      let sIdx = 0;
-      let stIdx = 0;
+      for (let i = 0; i < quads.length; i += 1) {
+        const q = quads[i];
+        const hw = q.sx * 0.5;
+        const hd = q.sz * 0.5;
+        const pOff = i * 12;
+        const vOff = i * 4;
 
-      const splitMax = this.centerInst.count || 9999;
-      void splitMax;
+        positions[pOff] = q.x - hw; positions[pOff + 1] = q.y; positions[pOff + 2] = q.z - hd;
+        positions[pOff + 3] = q.x - hw; positions[pOff + 4] = q.y; positions[pOff + 5] = q.z + hd;
+        positions[pOff + 6] = q.x + hw; positions[pOff + 7] = q.y; positions[pOff + 8] = q.z + hd;
+        positions[pOff + 9] = q.x + hw; positions[pOff + 10] = q.y; positions[pOff + 11] = q.z - hd;
 
-      for (let i = 0; i < this.intersections.length; i += 1) {
-        const inter = this.intersections[i];
-        const cx = inter.x;
-        const cz = inter.z;
-        const midX = cx + spacing * 0.5;
-        const midZ = cz + spacing * 0.5;
-
-        // NS/EW 중앙 황색 복선 (각 사거리에서 +Z / +X 구간 소유)
-        [-0.17, 0.17].forEach((off) => {
-          dummy.position.set(cx + off, 0.02, midZ);
-          dummy.rotation.set(0, 0, 0);
-          dummy.updateMatrix();
-          this.centerInst.setMatrixAt(cIdx++, dummy.matrix);
-
-          dummy.position.set(midX, 0.02, cz + off);
-          dummy.rotation.set(0, Math.PI / 2, 0);
-          dummy.updateMatrix();
-          this.centerInst.setMatrixAt(cIdx++, dummy.matrix);
-        });
-
-        // 편도 2차선 구분 점선 (넓어진 차선 폭 반영)
-        for (let d = -segLen / 2 + 3; d <= segLen / 2 - 3; d += 7) {
-          [-this.cfg.LANE_WIDTH, this.cfg.LANE_WIDTH].forEach((laneOff) => {
-            dummy.position.set(cx + laneOff, 0.02, midZ + d);
-            dummy.rotation.set(0, 0, 0);
-            dummy.updateMatrix();
-            this.dashInst.setMatrixAt(dIdx++, dummy.matrix);
-
-            dummy.position.set(midX + d, 0.02, cz + laneOff);
-            dummy.rotation.set(0, Math.PI / 2, 0);
-            dummy.updateMatrix();
-            this.dashInst.setMatrixAt(dIdx++, dummy.matrix);
-          });
+        for (let k = 0; k < 4; k += 1) {
+          normals[pOff + k * 3] = 0;
+          normals[pOff + k * 3 + 1] = 1;
+          normals[pOff + k * 3 + 2] = 0;
         }
-
-        // 4면 횡단보도
-        for (let s = -halfRoad + 1.4; s <= halfRoad - 1.4; s += 1.8) {
-          [cz - halfRoad - 2.2, cz + halfRoad + 2.2].forEach((zPos) => {
-            dummy.position.set(cx + s, 0.025, zPos);
-            dummy.rotation.set(0, 0, 0);
-            dummy.updateMatrix();
-            this.stripeInst.setMatrixAt(sIdx++, dummy.matrix);
-          });
-          [cx - halfRoad - 2.2, cx + halfRoad + 2.2].forEach((xPos) => {
-            dummy.position.set(xPos, 0.025, cz + s);
-            dummy.rotation.set(0, Math.PI / 2, 0);
-            dummy.updateMatrix();
-            this.stripeInst.setMatrixAt(sIdx++, dummy.matrix);
-          });
-        }
-
-        // 우측 통행 기준 4개 진입 정지선
-        const stopOffset = halfRoad + 4.8;
-        [
-          { x: cx + halfRoad / 2, z: cz + stopOffset, r: 0 },
-          { x: cx - halfRoad / 2, z: cz - stopOffset, r: 0 },
-          { x: cx - stopOffset, z: cz + halfRoad / 2, r: Math.PI / 2 },
-          { x: cx + stopOffset, z: cz - halfRoad / 2, r: Math.PI / 2 }
-        ].forEach((st) => {
-          dummy.position.set(st.x, 0.028, st.z);
-          dummy.rotation.set(0, st.r, 0);
-          dummy.updateMatrix();
-          this.stopInst.setMatrixAt(stIdx++, dummy.matrix);
-        });
+        indices.push(vOff, vOff + 1, vOff + 2, vOff, vOff + 2, vOff + 3);
       }
 
-      this.centerInst.count = cIdx;
-      this.centerInst.instanceMatrix.needsUpdate = true;
-      this.dashInst.count = dIdx;
-      this.dashInst.instanceMatrix.needsUpdate = true;
-      this.stripeInst.count = sIdx;
-      this.stripeInst.instanceMatrix.needsUpdate = true;
-      this.stopInst.count = stIdx;
-      this.stopInst.instanceMatrix.needsUpdate = true;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+      geo.setIndex(indices);
+      return geo;
     }
 
     _buildIntersections(halfRoad) {
@@ -562,10 +535,19 @@
           const cx = kx * spacing;
           const cz = kz * spacing;
 
-          // 4방향 한국형 4구 신호등 + 도로명 안내 표지판 (로컬 좌표로 배치해 사거리 그룹만 통째로 이동)
+          // 4방향 한국형 4구 신호등 + 도로명 안내 표지판 + 정적 차선/횡단보도 그룹
           const lightContainer = new THREE.Group();
           lightContainer.position.set(cx, 0, cz);
           this.scene.add(lightContainer);
+
+          const markingsGroup = new THREE.Group();
+          markingsGroup.position.set(cx, 0, cz);
+          markingsGroup.add(
+            new THREE.Mesh(this.shared.tileYellowGeo, this.shared.yellowLineMat),
+            new THREE.Mesh(this.shared.tileWhiteGeo, this.shared.whiteLineMat)
+          );
+          this.scene.add(markingsGroup);
+
           const lights = { NS: [], EW: [] };
 
           lights.NS.push(this._createTrafficLight(halfRoad + 1.4, -halfRoad - 1.5, 0, lightContainer));
@@ -617,6 +599,7 @@
             appliedEwSignal: null,
             streetName: DISTRICT_NAMES[signIdx],
             lightContainer,
+            markingsGroup,
             signNsBoard,
             signEwBoard,
             lights,
@@ -968,23 +951,29 @@
           plazaDeck.position.set(0, curbH + 0.035, 0);
           blockGroup.add(plazaDeck);
 
-          // 변주 레이어 3: 재조합 가능한 빌딩 & 상가 네온 간판 슬롯
+          // 변주 레이어 3: 근거리(GLB)/원거리(경량 박스) LOD 빌딩 & 상가 네온 간판 슬롯
           const buildings = [];
           for (let slotIdx = 0; slotIdx < bldSlotsPerBlock; slotIdx += 1) {
             const bWrap = new THREE.Group();
             const keyIdx = (bx * 3 + bz * 5 + slotIdx * 2) % buildingKeys.length;
             const customBld = hasCustomBuildings ? assets.cloneModel(buildingKeys[keyIdx]) : null;
+            const seed = (bx * 17 + bz * 31 + slotIdx * 7) % 13;
+            const bH = 14 + (seed % 5) * 4.5;
+            const fallbackBld = new THREE.Mesh(
+              defaultBldGeo,
+              fallbackBldMats[(bx + bz + slotIdx) % fallbackBldMats.length]
+            );
+            fallbackBld.scale.set(22, bH, 22);
+            fallbackBld.position.y = bH / 2;
+
+            let lodNear = null;
+            let lodFar = null;
             if (customBld) {
-              bWrap.add(customBld);
+              lodNear = customBld;
+              lodFar = fallbackBld;
+              lodFar.visible = false;
+              bWrap.add(lodNear, lodFar);
             } else {
-              const seed = (bx * 17 + bz * 31 + slotIdx * 7) % 13;
-              const bH = 14 + (seed % 5) * 4.5;
-              const fallbackBld = new THREE.Mesh(
-                defaultBldGeo,
-                fallbackBldMats[(bx + bz + slotIdx) % fallbackBldMats.length]
-              );
-              fallbackBld.scale.set(22, bH, 22);
-              fallbackBld.position.y = bH / 2;
               bWrap.add(fallbackBld);
             }
 
@@ -997,7 +986,7 @@
             bWrap.add(signMesh);
 
             blockGroup.add(bWrap);
-            buildings.push({ wrap: bWrap, signMesh });
+            buildings.push({ wrap: bWrap, signMesh, lodNear, lodFar });
           }
 
           const blk = {
@@ -1160,6 +1149,9 @@
           if (inter.lightContainer) {
             inter.lightContainer.position.set(inter.x, 0, inter.z);
           }
+          if (inter.markingsGroup) {
+            inter.markingsGroup.position.set(inter.x, 0, inter.z);
+          }
           inter.pedA.baseX += dx;
           inter.pedA.baseZ += dz;
           inter.pedA.mesh.position.x += dx;
@@ -1218,15 +1210,12 @@
       const splitHalf =
         this.cfg.STRAIGHT_SEC + this.cfg.YELLOW_SEC + this.cfg.LEFT_SEC + this.cfg.YELLOW_SEC + this.cfg.ALL_RED_SEC;
       const simulHalf = this.cfg.SIMUL_SEC + this.cfg.YELLOW_SEC + this.cfg.ALL_RED_SEC;
-      let anyWrapped = false;
-
       for (let i = 0; i < this.intersections.length; i += 1) {
         const inter = this.intersections[i];
         const targetKx = inter.sx + Math.round((carKxFloat - inter.sx) / nGrid) * nGrid;
         const targetKz = inter.sz + Math.round((carKzFloat - inter.sz) / nGrid) * nGrid;
         if (inter.kx === targetKx && inter.kz === targetKz) continue;
 
-        anyWrapped = true;
         inter.kx = targetKx;
         inter.kz = targetKz;
         inter.ix = targetKx;
@@ -1235,6 +1224,9 @@
         inter.z = targetKz * spacing;
         if (inter.lightContainer) {
           inter.lightContainer.position.set(inter.x, 0, inter.z);
+        }
+        if (inter.markingsGroup) {
+          inter.markingsGroup.position.set(inter.x, 0, inter.z);
         }
 
         // 순환해 새로 나타난 교차로는 신호 정차/위반 이력을 초기화하고 구역명·신호 패턴 갱신
@@ -1274,10 +1266,6 @@
         blk.cz = (targetKz + 0.5) * spacing;
         blk.group.position.set(blk.cx, 0, blk.cz);
         this._applyBlockTheme(blk, targetKx + this.originShiftKx, targetKz + this.originShiftKz);
-      }
-
-      if (anyWrapped || forceRebuildMarkings) {
-        this._rebuildRoadMarkings();
       }
     }
 
@@ -1409,31 +1397,37 @@
         const car = new THREE.Group();
         const customAi = assets ? assets.cloneModel(aiKeys[idx % aiKeys.length]) : null;
 
+        const color = AI_CAR_COLORS[idx % AI_CAR_COLORS.length];
+        const lowPoly = new THREE.Group();
+        const body = new THREE.Mesh(
+          new THREE.BoxGeometry(1.85, 0.65, 3.9),
+          new THREE.MeshLambertMaterial({ color })
+        );
+        body.position.y = 0.6;
+        lowPoly.add(body);
+        const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.5, 1.9), this.shared.glassMat);
+        cabin.position.y = 1.15;
+        lowPoly.add(cabin);
+        [
+          [-0.94, 0.38, -1.2],
+          [0.94, 0.38, -1.2],
+          [-0.94, 0.38, 1.2],
+          [0.94, 0.38, 1.2]
+        ].forEach((p) => {
+          const w = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
+          w.position.set(p[0], p[1], p[2]);
+          lowPoly.add(w);
+        });
+
+        let lodNear = null;
+        let lodFar = null;
         if (customAi) {
-          car.add(customAi);
+          lodNear = customAi;
+          lodFar = lowPoly;
+          lodFar.visible = false;
+          car.add(lodNear, lodFar);
         } else {
-          const color = AI_CAR_COLORS[idx % AI_CAR_COLORS.length];
-          const body = new THREE.Mesh(
-            new THREE.BoxGeometry(1.85, 0.65, 3.9),
-            new THREE.MeshLambertMaterial({ color })
-          );
-          body.position.y = 0.6;
-          car.add(body);
-
-          const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.5, 1.9), this.shared.glassMat);
-          cabin.position.y = 1.15;
-          car.add(cabin);
-
-          [
-            [-0.94, 0.38, -1.2],
-            [0.94, 0.38, -1.2],
-            [-0.94, 0.38, 1.2],
-            [0.94, 0.38, 1.2]
-          ].forEach((p) => {
-            const w = new THREE.Mesh(this.shared.wheelGeo, this.shared.wheelMat);
-            w.position.set(p[0], p[1], p[2]);
-            car.add(w);
-          });
+          car.add(lowPoly);
         }
 
         // 우측 통행 차선 오프셋 계산: rightVec = (-dz, dx)
@@ -1451,6 +1445,8 @@
 
         this.aiCars.push({
           mesh: car,
+          lodNear,
+          lodFar,
           dirIdx: sc.dirIdx,
           speed: 7.5 + (idx % 3) * 1.4,
           targetSpeed: 7.5 + (idx % 3) * 1.4,
@@ -2168,8 +2164,12 @@
     _updateDistanceCulling() {
       const fwdX = -Math.sin(this.carYaw);
       const fwdZ = -Math.cos(this.carYaw);
+      const halfStep = this.cfg.BLOCK_SIZE * 0.5;
       const blockRadiusSq = this.isUltraLight ? 135 * 135 : (this.isLightweight ? 190 * 190 : 250 * 250);
       const lightRadiusSq = this.isUltraLight ? 120 * 120 : (this.isLightweight ? 175 * 175 : 225 * 225);
+      const lodNearBldSq = 128 * 128;
+      const lodNearAiSq = 95 * 95;
+      const useLodSwap = this.qualityProfile !== 'high';
 
       for (let i = 0; i < this.blockGroups.length; i += 1) {
         const b = this.blockGroups[i];
@@ -2177,18 +2177,35 @@
         const dz = b.cz - this.carZ;
         const distSq = dx * dx + dz * dz;
         const projFwd = dx * fwdX + dz * fwdZ;
-        // 카메라 후방 55m 너머 블록 즉시 비표시 (드로우콜·폴리곤 50% 이상 추가 절감)
-        b.group.visible = distSq < 76 * 76 || (distSq < blockRadiusSq && projFwd > -55);
+        const vis = distSq < 76 * 76 || (distSq < blockRadiusSq && projFwd > -55);
+        b.group.visible = vis;
+        if (vis && useLodSwap) {
+          const showNear = distSq < lodNearBldSq;
+          for (let j = 0; j < b.buildings.length; j += 1) {
+            const bld = b.buildings[j];
+            if (bld.lodNear && bld.lodFar) {
+              bld.lodNear.visible = showNear;
+              bld.lodFar.visible = !showNear;
+            }
+          }
+        }
       }
 
       for (let i = 0; i < this.intersections.length; i += 1) {
         const inter = this.intersections[i];
         const dx = inter.x - this.carX;
         const dz = inter.z - this.carZ;
+        const distSq = dx * dx + dz * dz;
+        const projFwd = dx * fwdX + dz * fwdZ;
         if (inter.lightContainer) {
-          const distSq = dx * dx + dz * dz;
-          const projFwd = dx * fwdX + dz * fwdZ;
           inter.lightContainer.visible = distSq < 56 * 56 || (distSq < lightRadiusSq && projFwd > -42);
+        }
+        if (inter.markingsGroup) {
+          const mdx = (inter.x + halfStep) - this.carX;
+          const mdz = (inter.z + halfStep) - this.carZ;
+          const mDistSq = mdx * mdx + mdz * mdz;
+          const mProjFwd = mdx * fwdX + mdz * fwdZ;
+          inter.markingsGroup.visible = mDistSq < 115 * 115 || (mDistSq < blockRadiusSq && mProjFwd > -85);
         }
       }
 
@@ -2198,7 +2215,13 @@
         const dz = ai.z - this.carZ;
         const distSq = dx * dx + dz * dz;
         const projFwd = dx * fwdX + dz * fwdZ;
-        ai.mesh.visible = distSq < 48 * 48 || (distSq < lightRadiusSq && projFwd > -32);
+        const vis = distSq < 48 * 48 || (distSq < lightRadiusSq && projFwd > -32);
+        ai.mesh.visible = vis;
+        if (vis && useLodSwap && ai.lodNear && ai.lodFar) {
+          const nearAi = distSq < lodNearAiSq;
+          ai.lodNear.visible = nearAi;
+          ai.lodFar.visible = !nearAi;
+        }
       }
     }
 
@@ -2909,6 +2932,10 @@
         mat.dispose();
       });
       (this.shared.shopSignMats || []).forEach((mat) => mat.dispose());
+      if (this.shared.tileYellowGeo) this.shared.tileYellowGeo.dispose();
+      if (this.shared.tileWhiteGeo) this.shared.tileWhiteGeo.dispose();
+      if (this.shared.yellowLineMat) this.shared.yellowLineMat.dispose();
+      if (this.shared.whiteLineMat) this.shared.whiteLineMat.dispose();
       (this.shared.blockGeos || []).forEach((g) => g.dispose());
       (this.shared.blockMats || []).forEach((m) => m.dispose());
       if (this.shared.pedGeos) {

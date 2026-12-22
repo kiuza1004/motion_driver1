@@ -163,6 +163,16 @@
       this._buildCourseFeatures();
       this._buildPlayerCar();
 
+      // 모든 텍스처·셰이더 프로그램 사전 예열 (주행 중 첫 등장 버벅임 제거)
+      if (this.renderer && typeof this.renderer.initTexture === 'function') {
+        this.scene.traverse((obj) => {
+          if (obj.material) {
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            mats.forEach((m) => { if (m && m.map) this.renderer.initTexture(m.map); });
+          }
+        });
+      }
+
       this._onResize = this._handleResize.bind(this);
       global.addEventListener('resize', this._onResize);
     }
