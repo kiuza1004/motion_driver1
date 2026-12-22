@@ -9,8 +9,8 @@
    * 게임 물리, 모션캡쳐 보정, 도로 규격 상수 모음
    */
   const GAME_CONFIG = {
-    APP_VERSION: 'v2.0.0',
-    BUILD_LABEL: '30km/h 경쾌한 출발 · 차선 이탈 방지(LKA) · 동일 차선 회전 보조',
+    APP_VERSION: 'v2.1.0',
+    BUILD_LABEL: '무한 순환 도심(벽 제거) · 30m 넓은 4차선 · 구역별 빌딩/광장/표지판',
     IS_MOBILE: Boolean(isMobileDevice),
 
     // 고속도로 규격 및 물리 (4.8km 장거리 곡선·쉼터·휴게소 코스)
@@ -69,12 +69,12 @@
     STORAGE_BEST_KEY: 'motion_driver1_best_score',
     STORAGE_CITY_BEST_KEY: 'motion_driver1_city_best_score',
 
-    // 일반 도심 사거리 정밀 주행 파라미터 (8x8 초대형 도심 대로 — 기존 대비 5.4배 면적)
+    // 일반 도심 사거리 정밀 주행 파라미터 (무한 순환 격자 + 넓은 30m 왕복 4차선 대로)
     CITY: {
-      GRID_COUNT: 8,            // 8x8 사거리 격자 (64개 사거리, 약 672m x 672m)
-      BLOCK_SIZE: 96,           // 사거리 중심 간 거리 (m)
-      ROAD_WIDTH: 24,           // 왕복 4차선 넓은 대로 폭 (m)
-      LANE_WIDTH: 6.0,          // 1개 차선 여유 폭 (m)
+      GRID_COUNT: 8,            // 8x8 심리스 순환 격자 (반경 432m 타일 스트리밍으로 벽 없이 무한 주행)
+      BLOCK_SIZE: 108,          // 사거리 중심 간 거리 (m)
+      ROAD_WIDTH: 30,           // 여유롭게 확장된 왕복 4차선 대로 폭 (m)
+      LANE_WIDTH: 7.5,          // 넓은 1개 차선 폭 (m, 1차선 3.75m / 2차선 10.95m)
       SIDEWALK_WIDTH: 6.0,      // 넓은 보행자 인도 폭 (m)
       CURB_HEIGHT: 0.22,        // 인도 경계석 높이 (m)
 
